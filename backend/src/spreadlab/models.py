@@ -78,6 +78,9 @@ class Leg(_Model):
 class EntryRules(_Model):
     time_window: tuple[str, str] = ("09:35:00", "14:00:00")
     max_concurrent_positions: int = Field(default=1, ge=1)
+    # Cap on entries per trading day (an extension to the spec's example
+    # schema; stops a 1-position strategy re-entering every second after an exit).
+    max_trades_per_day: int = Field(default=1, ge=1)
     min_credit: float | None = None
 
 
@@ -132,3 +135,10 @@ class StrategyBlueprint(_Model):
                 seen.add(cur)
                 cur = refs[cur]
         return self
+
+
+# --- Resolutions -------------------------------------------------------------
+
+Resolution = Literal["1s", "15s", "1m", "5m", "1d"]
+
+RESOLUTION_SECONDS: dict[str, int] = {"1s": 1, "15s": 15, "1m": 60, "5m": 300, "1d": 86_400}

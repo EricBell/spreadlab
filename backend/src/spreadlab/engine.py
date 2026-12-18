@@ -1,0 +1,308 @@
+"""Event-driven two-phase backtest engine.
+
+Scan phase: step through each day's entry window at the chosen resolution,
+resolve the blueprint's legs against the chain, and enter when the entry rules
+pass. Position phase: stream *only* the open contracts until an exit rule
+fires. Positions are intraday: any position still open at the last tick of the
+entry day is closed there (``end_of_data``).
+
+Exit semantics, with B = |entry price| (the credit received or debit paid):
+* take profit  - P&L >= take_profit_pct * B
+* stop loss    - P&L <= -stop_loss_multiple * B
+* time stop    - first valid sample at or after ``time_stop``
+Stop loss wins if both are breached on the same sample. All triggers are
+evaluated on the closing price in the run's pricing mode.
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import date, datetime, time, timedelta
+
+from .chain import ChainEntry, Quote
+from .models import RESOLUTION_SECONDS, ExecutionModel, Resolution, StrategyBlueprint
+from .pricing import (
+    LegBook,
+    PricingMode,
+    SpreadPrices,
+    close_prices,
+    legs_valid,
+    open_prices,
+)
+from .provider import QuoteProvider
+from .resolver import ResolutionError, ResolvedLeg, required_dtes, resolve_legs
+from .results import (
+    BacktestResult,
+    BacktestSummary,
+    EquityPoint,
+    ExitReason,
+    LegTick,
+    TickRecord,
+    Trade,
+    TradeLeg,
+)
+
+CONTRACT_MULTIPLIER = 100
+
+
+def _t(value: str) -> time:
+    return time.fromisoformat(value)
+
+
+def _books(resolved: list[ResolvedLeg], quotes: dict[str, Quote]) -> list[LegBook]:
+    return [
+        LegBook(r.signed_qty, quotes[r.contract_id].bid, quotes[r.contract_id].ask)
+        for r in resolved
+    ]
+
+
+def run_backtest(
+    blueprint: StrategyBlueprint,
+    provider: QuoteProvider,
+    start_date: date,
+    end_date: date,
+    resolution: Resolution = "1s",
+    execution_model: ExecutionModel | None = None,
+    multiplier: int = CONTRACT_MULTIPLIER,
+    keep_ticks: bool = True,
+) -> BacktestResult:
+    em = execution_model or blueprint.execution_model
+    res_s = RESOLUTION_SECONDS[resolution]
+    trades: list[Trade] = []
+    for day in provider.trading_days(start_date, end_date):
+        trades.extend(
+            _run_day(blueprint, provider, day, res_s, em, multiplier, keep_ticks, len(trades))
+        )
+    equity, curve = 0.0, []
+    for tr in trades:
+        equity += tr.pnl
+        curve.append(EquityPoint(ts=tr.exit_ts, equity=round(equity, 2)))
+    return BacktestResult(
+        blueprint_id=blueprint.id,
+        resolution=resolution,
+        resolution_seconds=res_s,
+        coarse_data_warning=res_s > 1,
+        pricing_mode=em.pricing_mode,
+        summary=_summarize(trades, curve),
+        equity_curve=curve,
+        trades=trades,
+    )
+
+
+def _summarize(trades: list[Trade], curve: list[EquityPoint]) -> BacktestSummary:
+    n = len(trades)
+    peak, max_dd = 0.0, 0.0
+    for p in curve:
+        peak = max(peak, p.equity)
+        max_dd = max(max_dd, peak - p.equity)
+    counts: dict[str, int] = {}
+    for t in trades:
+        counts[t.exit_reason] = counts.get(t.exit_reason, 0) + 1
+    drag = sum(t.slippage_drag for t in trades)
+    return BacktestSummary(
+        n_trades=n,
+        win_rate=round(sum(t.pnl > 0 for t in trades) / n, 4) if n else 0.0,
+        net_pnl=round(sum(t.pnl for t in trades), 2),
+        max_drawdown=round(max_dd, 2),
+        total_slippage_drag=round(drag, 2),
+        avg_slippage_drag=round(drag / n, 2) if n else 0.0,
+        exit_counts=counts,
+    )
+
+
+# --- scan phase --------------------------------------------------------------
+
+
+def _run_day(
+    bp: StrategyBlueprint,
+    provider: QuoteProvider,
+    day: date,
+    res_s: int,
+    em: ExecutionModel,
+    multiplier: int,
+    keep_ticks: bool,
+    trade_offset: int,
+) -> list[Trade]:
+    rules = bp.entry_rules
+    session_open, session_last = provider.session_bounds(day)
+    win_start = max(datetime.combine(day, _t(rules.time_window[0])), session_open)
+    win_end = min(datetime.combine(day, _t(rules.time_window[1])), session_last)
+    dtes = sorted(required_dtes(bp))
+    trades: list[Trade] = []
+
+    ts = win_start
+    while ts <= win_end and len(trades) < rules.max_trades_per_day:
+        open_now = sum(1 for t in trades if t.exit_ts > ts)
+        if open_now < rules.max_concurrent_positions:
+            trade = _try_enter(
+                bp, provider, ts, session_last, dtes, res_s, em, multiplier, keep_ticks,
+                trade_id=f"{bp.id}-{trade_offset + len(trades) + 1}",
+            )
+            if trade is not None:
+                trades.append(trade)
+        ts += timedelta(seconds=res_s)
+    return trades
+
+
+def _try_enter(
+    bp: StrategyBlueprint,
+    provider: QuoteProvider,
+    ts: datetime,
+    session_last: datetime,
+    dtes: list[int],
+    res_s: int,
+    em: ExecutionModel,
+    multiplier: int,
+    keep_ticks: bool,
+    trade_id: str,
+) -> Trade | None:
+    chain: list[ChainEntry] = []
+    for dte in dtes:
+        chain.extend(provider.get_chain(ts, dte))
+    try:
+        resolved = resolve_legs(bp, chain)
+    except ResolutionError:
+        return None
+    books = [LegBook(r.signed_qty, r.entry.quote.bid, r.entry.quote.ask) for r in resolved]
+    sq = em.stale_quote_filter
+    if sq and sq.ignore_zero_bid and not legs_valid(books):
+        return None
+    entry_open = open_prices(books, em.slippage_pct_of_spread)
+    min_credit = bp.entry_rules.min_credit
+    if min_credit is not None and -entry_open.get(em.pricing_mode) < min_credit:
+        return None
+    return _run_position(
+        bp, provider, resolved, ts, session_last, res_s, em, multiplier, keep_ticks,
+        trade_id, entry_open,
+    )
+
+
+# --- position phase ----------------------------------------------------------
+
+
+def _sample_quotes(
+    provider: QuoteProvider,
+    ids: list[str],
+    start: datetime,
+    last: datetime,
+    res_s: int,
+    extra: list[datetime],
+) -> list[tuple[datetime, dict[str, Quote]]]:
+    """Quotes at the resolution grid, plus the clock-rule timestamps (time stop,
+    last tick) so deterministic exits are honoured at any resolution."""
+    by_ts: dict[datetime, dict[str, Quote]] = {}
+    grid = provider.get_leg_quotes(start, last, ids, res_s)
+    for cid, qs in grid.items():
+        for q in qs:
+            by_ts.setdefault(q.ts, {})[cid] = q
+    for ts in extra:
+        if start <= ts <= last and ts not in by_ts:
+            for cid, qs in provider.get_leg_quotes(ts, ts, ids, 1).items():
+                by_ts.setdefault(ts, {})[cid] = qs[0]
+    return sorted(by_ts.items())
+
+
+def _run_position(
+    bp: StrategyBlueprint,
+    provider: QuoteProvider,
+    resolved: list[ResolvedLeg],
+    entry_ts: datetime,
+    session_last: datetime,
+    res_s: int,
+    em: ExecutionModel,
+    multiplier: int,
+    keep_ticks: bool,
+    trade_id: str,
+    entry_open: SpreadPrices,
+) -> Trade:
+    mode: PricingMode = em.pricing_mode
+    slip = em.slippage_pct_of_spread
+    ex = bp.exit_rules
+    time_stop = datetime.combine(entry_ts.date(), _t(ex.time_stop)) if ex.time_stop else None
+
+    ids = [r.contract_id for r in resolved]
+    samples = _sample_quotes(
+        provider, ids, entry_ts, session_last, res_s,
+        extra=[t for t in (time_stop, session_last) if t is not None],
+    )
+
+    entry_price = entry_open.get(mode)
+    basis = abs(entry_price)
+    tp_level = ex.take_profit_pct * basis * multiplier if ex.take_profit_pct else None
+    sl_level = -ex.stop_loss_multiple * basis * multiplier if ex.stop_loss_multiple else None
+
+    sq = em.stale_quote_filter
+    ignore_invalid = bool(sq and sq.ignore_zero_bid)
+    required = max(1, math.ceil(sq.min_persistence_seconds / res_s)) if sq else 1
+
+    ticks: list[TickRecord] = []
+    prices_at = []
+    tp_streak = sl_streak = 0
+    exit_idx: int | None = None
+    exit_reason: ExitReason = "end_of_data"
+
+    for i, (ts, quotes) in enumerate(samples):
+        books = _books(resolved, quotes)
+        cp = close_prices(books, slip)
+        pnl = (cp.get(mode) - entry_price) * multiplier
+        valid = legs_valid(books)
+        prices_at.append((cp, pnl, valid))
+        if keep_ticks:
+            ticks.append(
+                TickRecord(
+                    ts=ts,
+                    underlying_price=quotes[ids[0]].underlying_price,
+                    mid=round(cp.mid, 4),
+                    natural=round(cp.natural, 4),
+                    modeled=round(cp.modeled, 4),
+                    pnl=round(pnl, 2),
+                    valid=valid,
+                    legs=[
+                        LegTick(leg_id=r.leg.id, bid=quotes[r.contract_id].bid, ask=quotes[r.contract_id].ask)
+                        for r in resolved
+                    ],
+                )
+            )
+        if i == 0 or exit_idx is not None:
+            continue  # the entry sample is never an exit
+        if time_stop and ts >= time_stop and (valid or not ignore_invalid):
+            exit_idx, exit_reason = i, "time_stop"
+            continue
+        if ignore_invalid and not valid:
+            continue  # stale sample: neither extends nor resets a streak
+        tp_streak = tp_streak + 1 if tp_level is not None and pnl >= tp_level else 0
+        sl_streak = sl_streak + 1 if sl_level is not None and pnl <= sl_level else 0
+        if sl_streak >= required:
+            exit_idx, exit_reason = i, "stop_loss"
+        elif tp_streak >= required:
+            exit_idx, exit_reason = i, "take_profit"
+
+    if exit_idx is None:  # forced close: last usable sample of the day
+        usable = [i for i, (_, _, v) in enumerate(prices_at) if v or not ignore_invalid]
+        exit_idx = usable[-1] if usable and usable[-1] > 0 else len(samples) - 1
+    if keep_ticks:
+        ticks = ticks[: exit_idx + 1]
+
+    exit_ts = samples[exit_idx][0]
+    cp, pnl, _ = prices_at[exit_idx]
+    pnl_mid = (cp.mid - entry_open.mid) * multiplier
+    return Trade(
+        id=trade_id,
+        entry_ts=entry_ts,
+        exit_ts=exit_ts,
+        exit_reason=exit_reason,
+        legs=[
+            TradeLeg(
+                leg_id=r.leg.id, contract_id=r.contract_id, action=r.leg.action,
+                type=r.leg.type, strike=r.strike, qty=r.leg.qty,
+            )
+            for r in resolved
+        ],
+        entry_price=round(entry_price, 4),
+        exit_price=round(cp.get(mode), 4),
+        entry_credit=round(-entry_price, 4),
+        pnl=round(pnl, 2),
+        pnl_mid=round(pnl_mid, 2),
+        slippage_drag=round(pnl_mid - pnl, 2),
+        ticks=ticks,
+    )

@@ -1,93 +1,83 @@
 # SpreadLab — Overview
 
-> A planned web app for visually back-testing multi-leg options spreads, with strategies defined as JSON and one engine that runs at any data resolution.
+> A web app for visually back-testing multi-leg options spreads, with strategies defined as JSON and one engine that runs at any data resolution.
 
-## Purpose
+## Status
 
-SpreadLab is for options traders who want to test spreads such as vertical spreads and iron condors, and compare how results change between 1-second and coarser data. **The real app does not exist yet.** The repo holds a requirements spec and a single-file UI prototype that runs on simulated data. Both are committed; no application code has been written.
+| Phase | Scope | State |
+|-------|-------|-------|
+| 1 | Scaffold, blueprint models, leg resolver, synthetic 1s quote generator | Done (#1) |
+| 2 | Backtest engine, multi-price evaluation, stale-quote filter, summary stats | Implemented on `phase-2-engine` (#3) |
+| 3 | FastAPI endpoints and the React UI | Not started (only `/api/health` and a placeholder page) |
+| 4 | `DataProvider` implementations (Theta Data / Databento) and a DuckDB/Parquet loader | Not started |
+
+The requirements are in `spreadlab_requirements_spec.md`. `spreadlab_options_spread_backtester_prototype.html` is a standalone UI mock on simulated data and is not part of the app.
 
 ## Tech Stack
 
 | Layer | Technology |
 |-------|-----------|
-| Planned backend | Python 3.11+, FastAPI, Polars or DuckDB over partitioned Parquet |
-| Planned frontend | React / Next.js (TypeScript), Tailwind CSS, Lightweight Charts / Recharts / ECharts |
-| Planned data layer | Local Parquet partitioned by `underlying/expiration/date`, behind a `DataProvider` interface. Adapters for Theta Data / Databento come later. |
-| Prototype (exists) | One HTML file with vanilla JS, Tailwind via CDN, Inter and JetBrains Mono from Google Fonts, and a hand-drawn `<canvas>` chart |
+| Backend | Python 3.11+, FastAPI, Pydantic v2, managed with `uv` |
+| Frontend | Next.js 15, React 19, TypeScript, Tailwind 4 |
+| Tests | pytest (backend only) |
+| Planned | Polars or DuckDB over partitioned Parquet; a charting library for the UI |
 
 ## Directory Structure
 
 ```
-spreadlab/
-├── README.md                                           Short project description
-├── OVERVIEW.md                                         This file
-├── spreadlab_requirements_spec.md                      Requirements (architecture, blueprint schema, engine, API, UI, phases)
-├── spreadlab_options_spread_backtester_prototype.html  Standalone UI prototype (1,316 lines, no build step)
-├── LICENSE
-└── .gitignore
+backend/
+  pyproject.toml, uv.lock
+  src/spreadlab/
+    models.py       StrategyBlueprint, legs, the 4 selectors, rules, resolutions
+    chain.py        Contract, Quote, ChainEntry value types
+    resolver.py     blueprint + chain snapshot -> concrete contracts
+    synthetic.py    seeded 1-second options quote generator (multi-day)
+    provider.py     QuoteProvider protocol the engine depends on
+    pricing.py      mid / natural / modeled prices for any signed legs
+    engine.py       two-phase backtest loop and exit rules
+    results.py      Trade, TickRecord, summary and result models
+    presets.py + presets/*.json   put credit, call debit, iron condor, iron butterfly
+    main.py         FastAPI app (health endpoint only so far)
+  tests/            models, resolver, synthetic data, pricing, engine, API
+frontend/           Next.js app; /api is proxied to the backend
+spreadlab_requirements_spec.md
+spreadlab_options_spread_backtester_prototype.html
 ```
-
-The planned layout is `/backend` and `/frontend` (spec §7, Phase 1). Neither exists yet.
 
 ## Architecture
 
-### Planned (from the spec)
+- **Declarative blueprints.** There are no per-strategy classes. A spread is a `StrategyBlueprint`: legs with a `selector` (`delta`, `atm`, `offset_from_leg`, `fixed_strike`), plus entry rules, exit rules and an execution model. Offset legs reference other legs by id; the model rejects unknown refs and cycles, and the resolver handles any declaration order.
+- **Data behind an interface.** The engine only needs `trading_days`, `session_bounds`, `get_chain` and `get_leg_quotes` (`provider.py`). `SyntheticQuoteGenerator` implements them today, so real providers can be swapped in later.
+- **Synthetic market.** Everything is a pure function of `(seed, date, contract, second)`. It has an underlying random walk, volatility spikes that widen bid-ask spreads, and about 0.4% stale `$0.00` bids. Weekdays only, 09:30–16:00.
+- **Two-phase engine.**
+  - Scan: step through the entry window at the chosen resolution, resolve legs, and enter if the entry rules pass.
+  - Position: stream only the open contracts until an exit fires. Positions are intraday, so any still open at the last tick of the day are closed there.
+  - Resolution (`1s`, `15s`, `1m`, `5m`, `1d`) only changes the sampling grid. The same code runs at every resolution, and time-stop and last-tick samples are always included.
+- **Prices.** Signed legs (BUY = +qty, SELL = −qty). `mid` is the sum of mids. `natural` is worst case (open: buy at ask, sell at bid; close: the reverse). `modeled = mid + slippage × (natural − mid)`. P&L per share = close price − open price; slippage drag = P&L at mid − P&L in the run's pricing mode.
+- **Exit rules**, with B = |entry price|:
+  - take profit when P&L ≥ `take_profit_pct` × B
+  - stop loss when P&L ≤ −`stop_loss_multiple` × B
+  - time stop at the first valid sample at or after `time_stop`
+  - stop loss wins a tie.
+- **Stale-quote filter.** With `ignore_zero_bid`, a sample where any leg has `bid <= 0` or `ask <= bid` can't trigger a TP or SL, can't enter, and doesn't reset a streak. `min_persistence_seconds` is converted to a number of samples at the resolution.
+- **Result metadata.** Every result carries `resolution` and `coarse_data_warning` (true above 1s).
 
-- **Declarative `StrategyBlueprint`.** There are no per-strategy classes such as `IronCondor`. Every spread is JSON with these parts:
-  - `legs`: each has an `action`, `type`, `qty`, a `selector` and an optional `dte`.
-  - `entry_rules`: time window, max concurrent positions, min credit.
-  - `exit_rules`: take-profit %, stop-loss multiple, time stop.
-  - `execution_model`: pricing mode, slippage % of spread, stale-quote filter.
-- **Leg selectors:** `delta`, `atm`, `offset_from_leg` (relative to another leg's `id`) and `fixed_strike`.
-- **Two-phase event loop.** The scan phase evaluates entry rules against the chain and resolves legs to contracts. The position phase streams only the open contracts at `1s`, `15s`, `1m`, `5m` or `1d` until an exit fires.
-- **Three prices per tick.** Mid, Natural (shorts closed at ask, longs at bid) and Modeled (`Mid ± slippage_pct × (Natural − Mid)`).
-- **Stale-quote protection.** Quotes with a zero bid or a crossed market can be ignored. A TP or SL must stay breached for N consecutive samples before it fires.
-- **Coarse-data flag.** Results at resolution above 1s carry `coarse_data_warning: true`.
-- **API.** `GET/POST /api/strategies`, `POST /api/backtest` and `GET /api/trades/{id}/ticks`.
-- **Build phases.**
-  1. Scaffold, Pydantic models, leg resolver and synthetic 1s quote generator.
-  2. Backtest engine with unit tests.
-  3. FastAPI endpoints and React UI.
-  4. `DataProvider` stubs for Theta Data / Databento plus the DuckDB/Parquet loader.
+## Running
 
-### Prototype (what runs today)
+```bash
+cd backend && uv sync && uv run pytest
+cd backend && uv run uvicorn spreadlab.main:app --reload     # port 8000
+cd frontend && npm install && npm run dev                     # port 3000
+```
 
-All logic is in one IIFE inside the HTML file:
-
-- `generateSession` builds a seeded (mulberry32) 2,400-second SPX random walk starting at 5,800. It injects a roughly 35-second price/IV/bid-ask spike and a smaller 12-second quote-widening blip, so coarse resolutions visibly miss them.
-- `priceOption` is a Black-Scholes approximation, and `quoteLeg` turns it into bid/ask with a time-varying width.
-- `evaluateSpreadAtTick` computes mid, natural and modeled prices for open and close, using the same signed-leg approach for any leg array.
-- `runBacktest` samples the session at the chosen resolution. It checks TP and SL with an optional consecutive-tick filter and exits on SL, TP or time stop. `recompute()` always runs it twice, at 1s as the baseline and at the active resolution.
-- `computeGenericMaxRisk` scans terminal payoffs, so max risk works for arbitrary legs.
-- Presets: `bull_put_vertical`, `iron_condor`, `iron_butterfly` and `custom`.
-- The UI has a leg builder, a read-only JSON viewer, TP/SL sliders, a stale-filter toggle and a coarse-resolution banner. It also has KPI cards, a canvas price chart with a 1s ghost overlay, and a playback scrubber with a per-leg bid/ask tape.
-
-## Integrations
-
-None yet. The prototype's only external requests are CDN loads (Tailwind, Google Fonts). The spec plans Theta Data and Databento as swappable `DataProvider` adapters.
-
-## Database & Data Layer
-
-None yet. The plan is partitioned Parquet files queried through Polars or DuckDB. The prototype generates its data in memory.
-
-## Connectivity & Configuration
-
-No environment variables, ports or proxy config exist yet. The spec says the app must run without live API keys, using the deterministic simulated tick generator.
-
-## Key Entry Points
-
-1. `spreadlab_requirements_spec.md`: the source of truth for what to build.
-2. `spreadlab_options_spread_backtester_prototype.html`:
-   - Pricing math: `evaluateSpreadAtTick` (~line 622).
-   - Exit logic: `runBacktest` (~line 666).
-   - Render pipeline: `recompute()` (~line 812).
-   - Chart: `drawChart` (~line 1036).
+The frontend proxies `/api/*` to `BACKEND_URL` (default `http://127.0.0.1:8000`).
 
 ## Notes & Gotchas
 
-- **The prototype is not the engine.** The spec's blueprint JSON is richer than what the prototype uses. The prototype's legs use a fixed strike `offset` from 5,800 and an `ivBase`, with no delta selectors or entry rules. It enters at tick 0 and uses a hard-coded 25% slippage (`slipFraction`).
-- **The prototype's JSON view is read-only.** The spec calls for a two-way synced editor.
-- **Spec vs prototype differences.** The spec lists a Call Debit Spread preset, which the prototype lacks. The spec's coarse-data flag is per result; the prototype shows a banner only.
-- **Prototype session window.** The prototype session is a fixed 40-minute window (14:00–14:40), not a full trading day.
-- **Prototype debit-spread SL math** is a rough heuristic (`slPrice` in `runBacktest`) and is not the spec's stop-loss multiple.
-- **Issue-first rule.** Per the global `CLAUDE.md`, file a GitHub or Gitea issue before implementing features. The git remote status was not checked.
+- **`max_trades_per_day`** (default 1) is an addition to the spec's blueprint schema. It stops a one-position strategy from re-entering every second after an exit.
+- **Stop-loss meaning.** `stop_loss_multiple` is a multiple of the initial credit or debit as a loss, not the "close at 2× credit" convention, so a multiple of 2.0 means losing 2× the credit. The prototype used the other convention.
+- **Speed.** Scanning at 1s calls the chain generator every second and is slow if entry never passes (about 4 seconds for 5 trading days with early entries).
+- **No holidays or overnight positions** in the synthetic market or the engine.
+- **No HTTP API for backtests yet.** Use `run_backtest(...)` from Python.
+- **Prototype vs spec.** The prototype's JSON view is read-only and its legs use fixed offsets from 5,800 rather than selectors.
+- **Issue-first rule.** Per the global `CLAUDE.md`, file a GitHub issue before implementing features.
