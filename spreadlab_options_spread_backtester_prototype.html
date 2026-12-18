@@ -1,0 +1,1317 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SpreadLab — Extensible Options Spread Backtester</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            base: '#0b0f17',
+            surface: '#131a26',
+            surface2: '#1a2333',
+            border: '#232f44',
+            profit: '#10b981',
+            loss: '#f43f5e',
+            warn: '#f59e0b',
+            accent: '#38bdf8',
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      background-color: #0b0f17;
+      color: #e2e8f0;
+      font-family: 'Inter', system-ui, sans-serif;
+      overflow-x: hidden;
+    }
+    .font-mono-num {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b0f17; }
+    ::-webkit-scrollbar-thumb { background: #232f44; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #334155; }
+
+    /* Custom range slider for Trade Playback Scrubber */
+    input[type="range"].scrubber {
+      -webkit-appearance: none;
+      appearance: none;
+      background: #1a2333;
+      height: 6px;
+      border-radius: 9999px;
+      outline: none;
+      border: 1px solid #232f44;
+    }
+    input[type="range"].scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #38bdf8;
+      border: 2px solid #0b0f17;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
+      cursor: pointer;
+    }
+    input[type="range"].scrubber::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #38bdf8;
+      border: 2px solid #0b0f17;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
+      cursor: pointer;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-base text-slate-200 selection:bg-accent/30">
+
+  <!-- ==================== TOP CONTROL BAR ==================== -->
+  <header class="sticky top-0 z-30 border-b border-border bg-base/95 backdrop-blur-md">
+    <div class="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Brand -->
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-sky-500 to-emerald-500 flex items-center justify-center shadow-lg shadow-sky-500/20">
+          <svg class="w-5 h-5 text-base" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base font-bold tracking-tight text-white">SpreadLab</h1>
+            <span class="text-[10px] font-mono-num uppercase tracking-wider px-1.5 py-0.5 rounded bg-surface2 border border-border text-accent">v0.1 Prototype</span>
+          </div>
+          <p class="text-[11px] text-slate-400">Declarative Leg Engine &bull; Resolution-Agnostic Options Backtester</p>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="flex flex-wrap items-center gap-2.5">
+        <!-- Strategy Preset -->
+        <div class="flex flex-col">
+          <label for="presetSelect" class="text-[10px] uppercase tracking-wider text-slate-400 mb-0.5">Strategy Preset</label>
+          <select id="presetSelect" class="bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs font-medium text-white focus:outline-none focus:border-accent">
+            <option value="bull_put_vertical">Bull Put Vertical</option>
+            <option value="iron_condor" selected>Iron Condor</option>
+            <option value="iron_butterfly">Iron Butterfly</option>
+            <option value="custom">Custom</option>
+          </select>
+        </div>
+
+        <!-- Data Resolution -->
+        <div class="flex flex-col">
+          <label for="resolutionSelect" class="text-[10px] uppercase tracking-wider text-slate-400 mb-0.5">Data Resolution</label>
+          <div class="flex items-center gap-1.5">
+            <select id="resolutionSelect" class="bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs font-mono-num font-medium text-white focus:outline-none focus:border-accent">
+              <option value="1" selected>1s (Fine)</option>
+              <option value="15">15s</option>
+              <option value="60">1m (Coarse)</option>
+              <option value="300">5m (Coarse)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Pricing Model -->
+        <div class="flex flex-col">
+          <label for="pricingModelSelect" class="text-[10px] uppercase tracking-wider text-slate-400 mb-0.5">Pricing / Fill Model</label>
+          <select id="pricingModelSelect" class="bg-surface border border-border rounded-lg px-2.5 py-1.5 text-xs font-medium text-white focus:outline-none focus:border-accent">
+            <option value="mid">Mid Price (Optimistic)</option>
+            <option value="modeled" selected>Modeled Fill (25% slip)</option>
+            <option value="natural">Natural (Worst Bid/Ask)</option>
+          </select>
+        </div>
+
+        <!-- Regenerate Button -->
+        <div class="flex flex-col">
+          <span class="text-[10px] uppercase tracking-wider text-transparent mb-0.5 select-none">Action</span>
+          <button id="regenBtn" class="flex items-center gap-1.5 bg-surface2 hover:bg-slate-700/70 active:scale-[0.98] border border-border rounded-lg px-3 py-1.5 text-xs font-medium text-white transition">
+            <svg class="w-3.5 h-3.5 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+              <polyline points="21 3 21 9 15 9"></polyline>
+            </svg>
+            New Session
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Coarse Data Warning Banner -->
+    <div id="coarseWarning" class="hidden border-t border-warn/30 bg-warn/10 px-4 py-1.5">
+      <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-amber-300">
+        <div class="flex items-center gap-2">
+          <svg class="w-4 h-4 shrink-0 text-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
+            <line x1="12" y1="9" x2="12" y2="13"></line>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+          </svg>
+          <span id="coarseWarningText">Coarser data hides intrabar spikes and bid-ask blowouts. Toggle the 1s ghost overlay to compare.</span>
+        </div>
+        <span class="font-mono-num text-[11px] bg-warn/15 px-2 py-0.5 rounded border border-warn/30">Sampling every <strong id="coarseResLabel">60s</strong></span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN WORKSPACE ==================== -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+    <!-- LEFT SIDEBAR: Extensible Leg Builder & Exit Rules -->
+    <aside class="lg:col-span-4 xl:col-span-3 flex flex-col gap-4">
+
+      <!-- Leg Builder Card -->
+      <section class="bg-surface border border-border rounded-xl overflow-hidden flex flex-col">
+        <div class="px-4 py-3 border-b border-border flex items-center justify-between">
+          <div>
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-200">Declarative Leg Builder</h2>
+            <p class="text-[11px] text-slate-400">Any spread = array of signed legs</p>
+          </div>
+          <button id="addLegBtn" class="px-2.5 py-1 rounded-lg bg-accent/15 hover:bg-accent/25 border border-accent/40 text-accent text-xs font-semibold transition">
+            + Add Leg
+          </button>
+        </div>
+
+        <div id="legsContainer" class="p-3 flex flex-col gap-2.5 max-h-[380px] overflow-y-auto">
+          <!-- Legs injected dynamically -->
+        </div>
+
+        <!-- Collapsible JSON Blueprint -->
+        <div class="border-t border-border">
+          <button id="toggleJsonBtn" class="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-slate-300 hover:bg-surface2/60 transition">
+            <span class="flex items-center gap-2">
+              <svg class="w-3.5 h-3.5 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="16 18 22 12 16 6"></polyline>
+                <polyline points="8 6 2 12 8 18"></polyline>
+              </svg>
+              View Leg Blueprint JSON
+            </span>
+            <span id="jsonChevron" class="text-slate-500 transition-transform">&#9662;</span>
+          </button>
+          <div id="jsonDrawer" class="hidden border-t border-border bg-base p-3">
+            <pre id="jsonOutput" class="text-[11px] font-mono-num text-emerald-300/90 overflow-x-auto max-h-60 leading-relaxed"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- Risk & Exit Rules Card -->
+      <section class="bg-surface border border-border rounded-xl overflow-hidden">
+        <div class="px-4 py-3 border-b border-border">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-200">Risk & Exit Rules</h2>
+          <p class="text-[11px] text-slate-400">Evaluated tick-by-tick on active resolution</p>
+        </div>
+        <div class="p-4 flex flex-col gap-3.5">
+          <!-- Take Profit -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="tpInput" class="text-slate-300">Take Profit (% of Credit/Risk)</label>
+              <span id="tpValueLabel" class="font-mono-num text-profit font-semibold">50%</span>
+            </div>
+            <input id="tpInput" type="range" min="10" max="90" step="5" value="50" class="w-full scrubber" />
+          </div>
+
+          <!-- Stop Loss -->
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="slInput" class="text-slate-300">Stop Loss (Multiple of Credit)</label>
+              <span id="slValueLabel" class="font-mono-num text-loss font-semibold">2.0x</span>
+            </div>
+            <input id="slInput" type="range" min="1.2" max="4.0" step="0.1" value="2.0" class="w-full scrubber" />
+          </div>
+
+          <!-- Stale Quote Filter -->
+          <div class="pt-2 border-t border-border flex flex-col gap-2">
+            <label class="flex items-center justify-between cursor-pointer">
+              <div>
+                <div class="text-xs font-medium text-slate-200">Stale Quote Filter</div>
+                <div class="text-[10px] text-slate-400">Require trigger to hold for N ticks</div>
+              </div>
+              <input id="staleFilterToggle" type="checkbox" class="sr-only peer" />
+              <div class="w-9 h-5 bg-surface2 border border-border rounded-full peer peer-checked:bg-accent/80 relative transition">
+                <div class="w-3.5 h-3.5 bg-white rounded-full absolute top-0.5 left-0.5 transition peer-checked:translate-x-4"></div>
+              </div>
+            </label>
+            <div id="staleTicksRow" class="hidden flex items-center justify-between bg-surface2/60 border border-border rounded-lg px-3 py-1.5">
+              <span class="text-[11px] text-slate-300">Consecutive ticks (N)</span>
+              <input id="staleTicksInput" type="number" min="2" max="20" value="3" class="w-14 bg-base border border-border rounded px-2 py-0.5 text-xs font-mono-num text-white text-center focus:outline-none focus:border-accent" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Session Info Mini-Card -->
+      <section class="bg-surface border border-border rounded-xl p-3.5 text-[11px] text-slate-400 flex flex-col gap-1.5">
+        <div class="flex justify-between">
+          <span>Simulated Underlying</span>
+          <span class="font-mono-num text-slate-200">SPX &bull; 5,800.00</span>
+        </div>
+        <div class="flex justify-between">
+          <span>Window Length</span>
+          <span class="font-mono-num text-slate-200">40 min (2,400 sec)</span>
+        </div>
+        <div class="flex justify-between">
+          <span>Active Data Points</span>
+          <span id="dataPointsLabel" class="font-mono-num text-accent">2,400 ticks</span>
+        </div>
+        <div class="flex justify-between">
+          <span>Spread Structure</span>
+          <span id="structureTypeLabel" class="font-mono-num text-slate-200">Net Credit</span>
+        </div>
+      </section>
+    </aside>
+
+    <!-- RIGHT MAIN DASHBOARD AREA -->
+    <div class="lg:col-span-8 xl:col-span-9 flex flex-col gap-4">
+
+      <!-- KPI Metric Cards -->
+      <section class="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        <!-- Entry Credit / Debit -->
+        <div class="bg-surface border border-border rounded-xl p-3.5">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400 mb-1">Entry Credit / Debit</div>
+          <div id="kpiEntry" class="text-xl font-mono-num font-bold text-white">$0.00</div>
+          <div id="kpiEntrySub" class="text-[11px] font-mono-num text-slate-400 mt-1">Mid: $0.00</div>
+        </div>
+
+        <!-- Max Risk -->
+        <div class="bg-surface border border-border rounded-xl p-3.5">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400 mb-1">Max Risk (1x)</div>
+          <div id="kpiMaxRisk" class="text-xl font-mono-num font-bold text-slate-100">$0.00</div>
+          <div id="kpiMaxRiskSub" class="text-[11px] font-mono-num text-slate-400 mt-1">Generic wing math</div>
+        </div>
+
+        <!-- Final / Exit P&L -->
+        <div class="bg-surface border border-border rounded-xl p-3.5">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400 mb-1">Final / Exit P&amp;L</div>
+          <div id="kpiPnl" class="text-xl font-mono-num font-bold text-profit">$0.00</div>
+          <div id="kpiPnlDelta" class="text-[11px] font-mono-num text-slate-400 mt-1">Matches 1s baseline</div>
+        </div>
+
+        <!-- Exit Reason -->
+        <div class="bg-surface border border-border rounded-xl p-3.5">
+          <div class="text-[11px] uppercase tracking-wider text-slate-400 mb-1">Exit Reason</div>
+          <div id="kpiExitReason" class="text-sm font-semibold text-white truncate">Time Stop</div>
+          <div id="kpiExitSub" class="text-[11px] font-mono-num text-slate-400 mt-1.5">at 14:40:00</div>
+        </div>
+      </section>
+
+      <!-- Interactive Canvas Chart Card -->
+      <section class="bg-surface border border-border rounded-xl overflow-hidden flex flex-col">
+        <div class="px-4 py-3 border-b border-border flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-200">Spread Mark-to-Market Price</h2>
+            <p class="text-[11px] text-slate-400">Hover or scrub to inspect exact quotes &bull; Compare active resolution vs true 1s path</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-[11px]">
+            <label class="flex items-center gap-1.5 cursor-pointer text-slate-300 select-none">
+              <input id="ghostToggle" type="checkbox" checked class="accent-sky-400 rounded" />
+              <span>1s Ghost Overlay</span>
+            </label>
+            <div class="flex items-center gap-1.5">
+              <span class="w-2.5 h-0.5 bg-accent inline-block"></span>
+              <span class="text-slate-400">Active Price</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="w-2.5 h-0.5 bg-profit inline-block border-t border-dashed border-profit"></span>
+              <span class="text-slate-400">TP</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="w-2.5 h-0.5 bg-loss inline-block border-t border-dashed border-loss"></span>
+              <span class="text-slate-400">SL</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="relative w-full h-[300px] sm:h-[340px] bg-base/40 p-2">
+          <canvas id="priceChart"></canvas>
+        </div>
+      </section>
+
+      <!-- Trade Playback Scrubber & Individual Leg Tape -->
+      <section class="bg-surface border border-border rounded-xl overflow-hidden">
+        <!-- Scrubber Controls -->
+        <div class="px-4 py-3 border-b border-border flex flex-wrap items-center gap-3">
+          <button id="playPauseBtn" class="flex items-center justify-center w-9 h-8 rounded-lg bg-accent hover:bg-sky-400 text-base font-bold transition shrink-0" title="Play / Pause">
+            <svg id="playIcon" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="5 3 19 12 5 21 5 3"></polygon>
+            </svg>
+            <svg id="pauseIcon" class="w-4 h-4 hidden" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="6" y="4" width="4" height="16"></rect>
+              <rect x="14" y="4" width="4" height="16"></rect>
+            </svg>
+          </button>
+
+          <div class="flex-1 min-w-[180px] flex flex-col gap-1">
+            <input id="scrubberSlider" type="range" min="0" max="2399" value="0" class="w-full scrubber" />
+            <div class="flex justify-between text-[10px] font-mono-num text-slate-500">
+              <span>14:00:00</span>
+              <span id="scrubTimestamp" class="text-accent font-semibold">14:00:00 (tick 0)</span>
+              <span>14:40:00</span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-3 pl-2 border-l border-border text-xs font-mono-num">
+            <div>
+              <div class="text-[10px] uppercase text-slate-500">Spot</div>
+              <div id="scrubSpot" class="text-white font-semibold">5800.00</div>
+            </div>
+            <div>
+              <div class="text-[10px] uppercase text-slate-500">Speed</div>
+              <select id="playSpeedSelect" class="bg-surface2 border border-border rounded px-1.5 py-0.5 text-[11px] text-white">
+                <option value="1">1x</option>
+                <option value="5" selected>5x</option>
+                <option value="20">20x</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Combined Spread Prices Strip -->
+        <div class="px-4 py-2.5 bg-surface2/40 border-b border-border flex flex-wrap items-center justify-between gap-3 text-xs font-mono-num">
+          <div class="flex flex-wrap items-center gap-4">
+            <span><span class="text-slate-400">Spread Mid:</span> <strong id="tapeMid" class="text-white">$0.00</strong></span>
+            <span><span class="text-slate-400">Modeled Fill:</span> <strong id="tapeModeled" class="text-accent">$0.00</strong></span>
+            <span><span class="text-slate-400">Natural (Exit):</span> <strong id="tapeNatural" class="text-warn">$0.00</strong></span>
+          </div>
+          <div>
+            <span class="text-slate-400">Live P&amp;L at Tick:</span>
+            <strong id="tapeLivePnl" class="ml-1 text-profit">$0.00</strong>
+          </div>
+        </div>
+
+        <!-- Individual Leg Quote Tape Table -->
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-border text-[10px] uppercase tracking-wider text-slate-400 bg-base/40">
+                <th class="px-4 py-2">Leg</th>
+                <th class="px-3 py-2">Side / Type</th>
+                <th class="px-3 py-2 text-right">Strike</th>
+                <th class="px-3 py-2 text-right">Bid</th>
+                <th class="px-3 py-2 text-right">Ask</th>
+                <th class="px-3 py-2 text-right">Mid</th>
+                <th class="px-3 py-2 text-right">Width</th>
+                <th class="px-4 py-2 text-right">Leg P&amp;L</th>
+              </tr>
+            </thead>
+            <tbody id="legTapeBody" class="divide-y divide-border/60 text-xs font-mono-num">
+              <!-- Rows injected dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ==================== ENGINE & UI SCRIPT ==================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      // ============================================================
+      // 1. CONSTANTS & DECLARATIVE STRATEGY PRESETS
+      // ============================================================
+      const BASE_SPOT = 5800;
+      const SESSION_SECONDS = 2400; // 40 minutes of 1s quotes (14:00:00 -> 14:40:00)
+      const START_HOUR = 14;
+      const CONTRACT_MULTIPLIER = 100;
+
+      const PRESETS = {
+        bull_put_vertical: [
+          { id: 'short_put', action: 'SELL', type: 'PUT', qty: 1, offset: -10, ivBase: 0.16, spreadWidth: 0.25 },
+          { id: 'long_put',  action: 'BUY',  type: 'PUT', qty: 1, offset: -15, ivBase: 0.17, spreadWidth: 0.25 },
+        ],
+        iron_condor: [
+          { id: 'long_put',   action: 'BUY',  type: 'PUT',  qty: 1, offset: -20, ivBase: 0.18, spreadWidth: 0.25 },
+          { id: 'short_put',  action: 'SELL', type: 'PUT',  qty: 1, offset: -10, ivBase: 0.16, spreadWidth: 0.25 },
+          { id: 'short_call', action: 'SELL', type: 'CALL', qty: 1, offset:  10, ivBase: 0.15, spreadWidth: 0.25 },
+          { id: 'long_call',  action: 'BUY',  type: 'CALL', qty: 1, offset:  20, ivBase: 0.16, spreadWidth: 0.25 },
+        ],
+        iron_butterfly: [
+          { id: 'long_put',   action: 'BUY',  type: 'PUT',  qty: 1, offset: -15, ivBase: 0.17, spreadWidth: 0.25 },
+          { id: 'short_put',  action: 'SELL', type: 'PUT',  qty: 1, offset:   0, ivBase: 0.15, spreadWidth: 0.30 },
+          { id: 'short_call', action: 'SELL', type: 'CALL', qty: 1, offset:   0, ivBase: 0.15, spreadWidth: 0.30 },
+          { id: 'long_call',  action: 'BUY',  type: 'CALL', qty: 1, offset:  15, ivBase: 0.16, spreadWidth: 0.25 },
+        ]
+      };
+
+      // ============================================================
+      // 2. APPLICATION STATE
+      // ============================================================
+      const state = {
+        preset: 'iron_condor',
+        resolution: 1,         // 1, 15, 60, 300 seconds
+        pricingModel: 'modeled', // 'mid' | 'modeled' | 'natural'
+        showGhost: true,
+        takeProfitPct: 50,
+        stopLossMult: 2.0,
+        staleFilterEnabled: false,
+        staleFilterTicks: 3,
+        legs: structuredClone(PRESETS.iron_condor),
+        // Market simulation data (2400 seconds)
+        session: null,
+        // Evaluated backtest results
+        fineResult: null,      // Always evaluated at 1s for baseline comparison
+        activeResult: null,    // Evaluated at active resolution
+        // Playback state
+        scrubIndex: 0,
+        isPlaying: false,
+        playTimer: null,
+      };
+
+      // ============================================================
+      // 3. MATH & PRICING HELPERS (GENERIC FOR ANY LEG ARRAY)
+      // ============================================================
+      function mulberry32(seed) {
+        return function () {
+          let t = (seed += 0x6d2b79f5);
+          t = Math.imul(t ^ (t >>> 15), t | 1);
+          t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function formatTime(sec) {
+        const hh = START_HOUR + Math.floor(sec / 3600);
+        const mm = Math.floor((sec % 3600) / 60);
+        const ss = sec % 60;
+        return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+      }
+
+      function formatMoney(val, showSign = false) {
+        const sign = showSign ? (val > 0.004 ? '+' : val < -0.004 ? '-' : '') : (val < -0.004 ? '-' : '');
+        return `${sign}$${Math.abs(val).toFixed(2)}`;
+      }
+
+      // Fast Black-Scholes approximation for smooth intraday 0DTE option values
+      function normCDF(x) {
+        const t = 1 / (1 + 0.2316419 * Math.abs(x));
+        const d = 0.3989423 * Math.exp(-x * x / 2);
+        const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+        return x > 0 ? 1 - p : p;
+      }
+
+      function priceOption(spot, strike, type, timeRemainingSec, iv) {
+        // Keep a floor on time remaining to mimic a 0DTE intraday window with 2.5 hrs left
+        const T = Math.max((timeRemainingSec + 5400) / (252 * 6.5 * 3600), 1e-6);
+        const r = 0.04;
+        const sqrtT = Math.sqrt(T);
+        const d1 = (Math.log(spot / strike) + (r + 0.5 * iv * iv) * T) / (iv * sqrtT);
+        const d2 = d1 - iv * sqrtT;
+        if (type === 'CALL') {
+          return Math.max(0.05, spot * normCDF(d1) - strike * Math.exp(-r * T) * normCDF(d2));
+        } else {
+          return Math.max(0.05, strike * Math.exp(-r * T) * normCDF(-d2) - spot * normCDF(-d1));
+        }
+      }
+
+      // Generate a realistic 2,400-second spot + IV + spike session
+      // Deliberately injects 1-2 brief intraday volatility spikes so users can see coarse data miss them!
+      function generateSession(seed = Math.floor(Math.random() * 1e9)) {
+        const rng = mulberry32(seed);
+        const spots = new Float64Array(SESSION_SECONDS);
+        const ivShock = new Float64Array(SESSION_SECONDS);
+        const widthMult = new Float64Array(SESSION_SECONDS);
+
+        let spot = BASE_SPOT;
+        // Inject a sharp spike between seconds 680-715 (lasts ~35s, easily missed by 1m/5m!)
+        const spikeCenter = 695 + Math.floor((rng() - 0.5) * 160);
+        const spikeDir = rng() > 0.35 ? -1 : 1; // Slight downward bias to mimic put-side gamma scare
+        const spikeAmp = 14 + rng() * 6; // 14-20 pt SPX flash move
+
+        // Second smaller micro-spike for bid/ask widening (~12 seconds)
+        const microCenter = 1420 + Math.floor((rng() - 0.5) * 200);
+
+        for (let t = 0; t < SESSION_SECONDS; t++) {
+          // Random walk
+          const step = (rng() - 0.5) * 0.85;
+          // Mild mean reversion
+          const revert = (BASE_SPOT - spot) * 0.002;
+          spot += step + revert;
+
+          // Primary spike envelope (Gaussian)
+          const d1 = (t - spikeCenter) / 14;
+          const spike = spikeDir * spikeAmp * Math.exp(-0.5 * d1 * d1);
+
+          // Micro quote-widening spike
+          const d2 = (t - microCenter) / 6;
+          const micro = Math.exp(-0.5 * d2 * d2);
+
+          spots[t] = +(spot + spike).toFixed(2);
+          ivShock[t] = 0.08 * Math.exp(-0.5 * d1 * d1) + 0.04 * micro;
+          widthMult[t] = 1 + 2.8 * Math.exp(-0.5 * d1 * d1) + 2.2 * micro;
+        }
+
+        return { seed, spots, ivShock, widthMult };
+      }
+
+      // Compute generic Max Risk for ANY arbitrary leg array by scanning terminal payoffs
+      function computeGenericMaxRisk(legs, entryPricePerShare) {
+        if (!legs.length) return 0;
+        const strikes = legs.map(l => BASE_SPOT + l.offset);
+        const minK = Math.min(...strikes) - 100;
+        const maxK = Math.max(...strikes) + 100;
+        const samples = [...strikes, minK, maxK];
+        // Add midpoints & outer points for thoroughness
+        for (let s = minK; s <= maxK; s += 5) samples.push(s);
+
+        let worstPnl = Infinity;
+        for (const S of samples) {
+          let payoff = 0;
+          for (const leg of legs) {
+            const K = BASE_SPOT + leg.offset;
+            const intrinsic = leg.type === 'CALL' ? Math.max(0, S - K) : Math.max(0, K - S);
+            const sign = leg.action === 'BUY' ? 1 : -1;
+            payoff += sign * leg.qty * intrinsic;
+          }
+          // Entry cashflow: if net credit (entryPrice > 0), you receive it (+entryPrice)
+          // Payoff of long legs adds, short legs subtract
+          const totalPnl = (entryPricePerShare + payoff) * CONTRACT_MULTIPLIER;
+          if (totalPnl < worstPnl) worstPnl = totalPnl;
+        }
+        return worstPnl < -1e6 ? 0 : Math.abs(Math.min(0, worstPnl));
+      }
+
+      // Quote a single leg at second `t`
+      function quoteLeg(leg, t, session) {
+        const spot = session.spots[t];
+        const strike = BASE_SPOT + leg.offset;
+        const iv = Math.max(0.08, leg.ivBase + session.ivShock[t]);
+        const mid = priceOption(spot, strike, leg.type, SESSION_SECONDS - t, iv);
+        const halfWidth = Math.max(0.05, (leg.spreadWidth * session.widthMult[t]) / 2);
+        const bid = Math.max(0.05, +(mid - halfWidth).toFixed(2));
+        const ask = +(mid + halfWidth).toFixed(2);
+        return {
+          id: leg.id,
+          action: leg.action,
+          type: leg.type,
+          qty: leg.qty,
+          strike,
+          bid,
+          ask,
+          mid: +((bid + ask) / 2).toFixed(2),
+          width: +(ask - bid).toFixed(2),
+        };
+      }
+
+      // Compute combined spread prices from leg quotes using sign convention:
+      // Cashflow sign: SELL = +1 (receive credit), BUY = -1 (pay debit)
+      // At entry: positive price = net credit received; negative = net debit paid.
+      // Cost to CLOSE the spread at time t:
+      //   Mid close cost      = sum( (SELL ? +1 : -1) * qty * mid )
+      //   Natural close cost  = BUY back shorts at ASK, SELL longs at BID
+      function evaluateSpreadAtTick(legs, t, session) {
+        const legQuotes = legs.map(leg => quoteLeg(leg, t, session));
+        let mid = 0;
+        let naturalClose = 0;
+        let naturalOpen = 0;
+
+        for (const q of legQuotes) {
+          const sign = q.action === 'SELL' ? 1 : -1;
+          mid += sign * q.qty * q.mid;
+          // Closing a SELL means BUY at ask (+ask); closing a BUY means SELL at bid (-bid)
+          naturalClose += q.action === 'SELL' ? q.qty * q.ask : -q.qty * q.bid;
+          // Opening a SELL means SELL at bid (+bid); opening a BUY means BUY at ask (-ask)
+          naturalOpen += q.action === 'SELL' ? q.qty * q.bid : -q.qty * q.ask;
+        }
+
+        const slipFraction = 0.25;
+        const modeledClose = mid + (naturalClose - mid) * slipFraction;
+        const modeledOpen = mid + (naturalOpen - mid) * slipFraction;
+
+        return {
+          t,
+          spot: session.spots[t],
+          legQuotes,
+          mid: +mid.toFixed(2),
+          naturalClose: +naturalClose.toFixed(2),
+          naturalOpen: +naturalOpen.toFixed(2),
+          modeledClose: +modeledClose.toFixed(2),
+          modeledOpen: +modeledOpen.toFixed(2),
+        };
+      }
+
+      function pickClosePrice(snapshot, model) {
+        if (model === 'mid') return snapshot.mid;
+        if (model === 'natural') return snapshot.naturalClose;
+        return snapshot.modeledClose;
+      }
+
+      function pickOpenPrice(snapshot, model) {
+        if (model === 'mid') return snapshot.mid;
+        if (model === 'natural') return snapshot.naturalOpen;
+        return snapshot.modeledOpen;
+      }
+
+      // Run full backtest at a given resolution (1, 15, 60, 300)
+      function runBacktest(legs, session, resolution, pricingModel, tpPct, slMult, staleEnabled, staleN) {
+        if (!legs.length) {
+          return {
+            points: [],
+            entryPrice: 0,
+            entryMid: 0,
+            isCredit: true,
+            maxRisk: 0,
+            tpPrice: 0,
+            slPrice: 0,
+            exitIndex: 0,
+            exitT: 0,
+            exitReason: 'No Legs',
+            exitPnl: 0,
+            entrySnapshot: null,
+          };
+        }
+
+        const points = [];
+        for (let t = 0; t < SESSION_SECONDS; t += resolution) {
+          points.push(evaluateSpreadAtTick(legs, t, session));
+        }
+        // Always include the final tick
+        if (points[points.length - 1].t !== SESSION_SECONDS - 1) {
+          points.push(evaluateSpreadAtTick(legs, SESSION_SECONDS - 1, session));
+        }
+
+        const entrySnapshot = points[0];
+        const entryPrice = pickOpenPrice(entrySnapshot, pricingModel);
+        const entryMid = entrySnapshot.mid;
+        const isCredit = entryPrice >= 0;
+        const maxRisk = computeGenericMaxRisk(legs, entryPrice);
+
+        // Compute TP / SL levels in spread-price space
+        let tpPrice, slPrice;
+        if (isCredit) {
+          // For a credit spread, you want the cost-to-close to FALL
+          tpPrice = +(entryPrice * (1 - tpPct / 100)).toFixed(2);
+          slPrice = +(entryPrice * slMult).toFixed(2);
+        } else {
+          // For a debit spread (entryPrice < 0), cost-to-close is negative;
+          // receiving more credit on close means closePrice becomes more negative.
+          const debit = Math.abs(entryPrice);
+          tpPrice = +(-debit * (1 + tpPct / 100)).toFixed(2);
+          slPrice = +(-debit * (1 - Math.min(0.9, (slMult - 1) * 0.5))).toFixed(2);
+        }
+
+        let tpStreak = 0;
+        let slStreak = 0;
+        const requiredStreak = staleEnabled ? Math.max(1, staleN) : 1;
+
+        let exitIndex = points.length - 1;
+        let exitReason = 'Time Stop';
+
+        for (let i = 1; i < points.length; i++) {
+          const p = pickClosePrice(points[i], pricingModel);
+          const hitTP = isCredit ? p <= tpPrice : p <= tpPrice;
+          const hitSL = isCredit ? p >= slPrice : p >= slPrice;
+
+          tpStreak = hitTP ? tpStreak + 1 : 0;
+          slStreak = hitSL ? slStreak + 1 : 0;
+
+          if (slStreak >= requiredStreak) {
+            exitIndex = i;
+            exitReason = 'Stop Loss';
+            break;
+          }
+          if (tpStreak >= requiredStreak) {
+            exitIndex = i;
+            exitReason = 'Take Profit';
+            break;
+          }
+        }
+
+        const exitPoint = points[exitIndex];
+        const exitClosePrice = pickClosePrice(exitPoint, pricingModel);
+        // P&L in dollars: (entry credit received - cost to close) * 100
+        const exitPnl = +((entryPrice - exitClosePrice) * CONTRACT_MULTIPLIER).toFixed(2);
+
+        return {
+          points,
+          entryPrice,
+          entryMid,
+          isCredit,
+          maxRisk,
+          tpPrice,
+          slPrice,
+          exitIndex,
+          exitT: exitPoint.t,
+          exitReason,
+          exitPnl,
+          entrySnapshot,
+        };
+      }
+
+      // ============================================================
+      // 4. DOM REFERENCES
+      // ============================================================
+      const el = {
+        presetSelect: document.getElementById('presetSelect'),
+        resolutionSelect: document.getElementById('resolutionSelect'),
+        pricingModelSelect: document.getElementById('pricingModelSelect'),
+        regenBtn: document.getElementById('regenBtn'),
+        coarseWarning: document.getElementById('coarseWarning'),
+        coarseResLabel: document.getElementById('coarseResLabel'),
+        legsContainer: document.getElementById('legsContainer'),
+        addLegBtn: document.getElementById('addLegBtn'),
+        toggleJsonBtn: document.getElementById('toggleJsonBtn'),
+        jsonChevron: document.getElementById('jsonChevron'),
+        jsonDrawer: document.getElementById('jsonDrawer'),
+        jsonOutput: document.getElementById('jsonOutput'),
+        tpInput: document.getElementById('tpInput'),
+        tpValueLabel: document.getElementById('tpValueLabel'),
+        slInput: document.getElementById('slInput'),
+        slValueLabel: document.getElementById('slValueLabel'),
+        staleFilterToggle: document.getElementById('staleFilterToggle'),
+        staleTicksRow: document.getElementById('staleTicksRow'),
+        staleTicksInput: document.getElementById('staleTicksInput'),
+        dataPointsLabel: document.getElementById('dataPointsLabel'),
+        structureTypeLabel: document.getElementById('structureTypeLabel'),
+        kpiEntry: document.getElementById('kpiEntry'),
+        kpiEntrySub: document.getElementById('kpiEntrySub'),
+        kpiMaxRisk: document.getElementById('kpiMaxRisk'),
+        kpiPnl: document.getElementById('kpiPnl'),
+        kpiPnlDelta: document.getElementById('kpiPnlDelta'),
+        kpiExitReason: document.getElementById('kpiExitReason'),
+        kpiExitSub: document.getElementById('kpiExitSub'),
+        ghostToggle: document.getElementById('ghostToggle'),
+        priceChart: document.getElementById('priceChart'),
+        playPauseBtn: document.getElementById('playPauseBtn'),
+        playIcon: document.getElementById('playIcon'),
+        pauseIcon: document.getElementById('pauseIcon'),
+        scrubberSlider: document.getElementById('scrubberSlider'),
+        scrubTimestamp: document.getElementById('scrubTimestamp'),
+        scrubSpot: document.getElementById('scrubSpot'),
+        playSpeedSelect: document.getElementById('playSpeedSelect'),
+        tapeMid: document.getElementById('tapeMid'),
+        tapeModeled: document.getElementById('tapeModeled'),
+        tapeNatural: document.getElementById('tapeNatural'),
+        tapeLivePnl: document.getElementById('tapeLivePnl'),
+        legTapeBody: document.getElementById('legTapeBody'),
+      };
+
+      // ============================================================
+      // 5. RECOMPUTE & RENDER PIPELINE
+      // ============================================================
+      function recompute() {
+        state.fineResult = runBacktest(
+          state.legs,
+          state.session,
+          1,
+          state.pricingModel,
+          state.takeProfitPct,
+          state.stopLossMult,
+          state.staleFilterEnabled,
+          state.staleFilterTicks
+        );
+
+        state.activeResult = runBacktest(
+          state.legs,
+          state.session,
+          state.resolution,
+          state.pricingModel,
+          state.takeProfitPct,
+          state.stopLossMult,
+          state.staleFilterEnabled,
+          state.staleFilterTicks
+        );
+
+        // Clamp scrubIndex
+        if (state.scrubIndex >= SESSION_SECONDS) state.scrubIndex = SESSION_SECONDS - 1;
+
+        updateCoarseWarning();
+        renderLegs();
+        renderJson();
+        renderKPIs();
+        renderTape();
+        drawChart();
+      }
+
+      function updateCoarseWarning() {
+        if (state.resolution >= 60) {
+          el.coarseWarning.classList.remove('hidden');
+          el.coarseResLabel.textContent = state.resolution === 60 ? '1m (60s)' : '5m (300s)';
+        } else {
+          el.coarseWarning.classList.add('hidden');
+        }
+        el.dataPointsLabel.textContent = `${state.activeResult.points.length.toLocaleString()} ticks`;
+        el.structureTypeLabel.textContent = state.activeResult.isCredit ? 'Net Credit' : 'Net Debit';
+      }
+
+      function renderLegs() {
+        el.legsContainer.innerHTML = '';
+        if (!state.legs.length) {
+          el.legsContainer.innerHTML = `<div class="text-xs text-slate-500 text-center py-6">No legs defined. Click <strong>+ Add Leg</strong> to build a spread.</div>`;
+          return;
+        }
+
+        state.legs.forEach((leg, idx) => {
+          const isSell = leg.action === 'SELL';
+          const row = document.createElement('div');
+          row.className = 'bg-surface2/70 border border-border rounded-lg p-2.5 flex flex-col gap-2';
+          row.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <button data-action="toggle-side" data-idx="${idx}" class="px-2 py-0.5 rounded text-[11px] font-mono-num font-bold border transition ${isSell ? 'bg-loss/15 text-loss border-loss/40' : 'bg-profit/15 text-profit border-profit/40'}">
+                  ${leg.action}
+                </button>
+                <button data-action="toggle-type" data-idx="${idx}" class="px-2 py-0.5 rounded text-[11px] font-mono-num font-semibold bg-base border border-border text-slate-200 hover:border-accent transition">
+                  ${leg.type}
+                </button>
+                <span class="text-[11px] font-mono-num text-slate-400">${BASE_SPOT + leg.offset}</span>
+              </div>
+              <button data-action="remove" data-idx="${idx}" class="text-slate-500 hover:text-loss text-xs px-1" title="Remove leg">&times;</button>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-[11px]">
+              <label class="flex items-center justify-between bg-base border border-border rounded px-2 py-1">
+                <span class="text-slate-400">Qty</span>
+                <input data-action="qty" data-idx="${idx}" type="number" min="1" max="20" value="${leg.qty}" class="w-10 bg-transparent text-right font-mono-num text-white focus:outline-none" />
+              </label>
+              <label class="flex items-center justify-between bg-base border border-border rounded px-2 py-1">
+                <span class="text-slate-400">Offset</span>
+                <input data-action="offset" data-idx="${idx}" type="number" min="-100" max="100" step="5" value="${leg.offset}" class="w-12 bg-transparent text-right font-mono-num text-white focus:outline-none" />
+              </label>
+            </div>
+          `;
+          el.legsContainer.appendChild(row);
+        });
+
+        // Attach event listeners
+        el.legsContainer.querySelectorAll('[data-action]').forEach(node => {
+          const action = node.getAttribute('data-action');
+          const idx = Number(node.getAttribute('data-idx'));
+          if (action === 'toggle-side') {
+            node.addEventListener('click', () => {
+              state.legs[idx].action = state.legs[idx].action === 'SELL' ? 'BUY' : 'SELL';
+              el.presetSelect.value = 'custom';
+              recompute();
+            });
+          } else if (action === 'toggle-type') {
+            node.addEventListener('click', () => {
+              state.legs[idx].type = state.legs[idx].type === 'PUT' ? 'CALL' : 'PUT';
+              el.presetSelect.value = 'custom';
+              recompute();
+            });
+          } else if (action === 'remove') {
+            node.addEventListener('click', () => {
+              state.legs.splice(idx, 1);
+              el.presetSelect.value = 'custom';
+              recompute();
+            });
+          } else if (action === 'qty') {
+            node.addEventListener('change', (e) => {
+              state.legs[idx].qty = Math.max(1, Math.min(20, Number(e.target.value) || 1));
+              el.presetSelect.value = 'custom';
+              recompute();
+            });
+          } else if (action === 'offset') {
+            node.addEventListener('change', (e) => {
+              state.legs[idx].offset = Number(e.target.value) || 0;
+              el.presetSelect.value = 'custom';
+              recompute();
+            });
+          }
+        });
+      }
+
+      function renderJson() {
+        const blueprint = {
+          name: el.presetSelect.options[el.presetSelect.selectedIndex].text,
+          resolution: `${state.resolution}s`,
+          pricing_model: state.pricingModel,
+          legs: state.legs.map(l => ({
+            id: l.id,
+            action: l.action,
+            type: l.type,
+            qty: l.qty,
+            strike_offset_from_atm: l.offset
+          })),
+          exit_rules: {
+            take_profit_pct: state.takeProfitPct / 100,
+            stop_loss_multiple: state.stopLossMult,
+            stale_quote_filter: state.staleFilterEnabled ? { consecutive_ticks: state.staleFilterTicks } : null
+          }
+        };
+        el.jsonOutput.textContent = JSON.stringify(blueprint, null, 2);
+      }
+
+      function renderKPIs() {
+        const res = state.activeResult;
+        const fine = state.fineResult;
+
+        el.kpiEntry.textContent = formatMoney(res.entryPrice);
+        el.kpiEntry.className = `text-xl font-mono-num font-bold ${res.isCredit ? 'text-profit' : 'text-loss'}`;
+        el.kpiEntrySub.textContent = `Mid: ${formatMoney(res.entryMid)} (${res.isCredit ? 'Credit' : 'Debit'})`;
+
+        el.kpiMaxRisk.textContent = formatMoney(res.maxRisk);
+
+        el.kpiPnl.textContent = formatMoney(res.exitPnl, true);
+        el.kpiPnl.className = `text-xl font-mono-num font-bold ${res.exitPnl >= 0 ? 'text-profit' : 'text-loss'}`;
+
+        // Compare active resolution vs 1s baseline
+        const diffFrom1s = +(res.exitPnl - fine.exitPnl).toFixed(2);
+        if (state.resolution === 1) {
+          el.kpiPnlDelta.textContent = '1s fine baseline';
+          el.kpiPnlDelta.className = 'text-[11px] font-mono-num text-slate-400 mt-1';
+        } else if (Math.abs(diffFrom1s) < 0.5 && res.exitReason === fine.exitReason) {
+          el.kpiPnlDelta.textContent = 'Matches 1s outcome';
+          el.kpiPnlDelta.className = 'text-[11px] font-mono-num text-slate-400 mt-1';
+        } else {
+          el.kpiPnlDelta.textContent = `vs 1s: ${formatMoney(diffFrom1s, true)} (${fine.exitReason})`;
+          el.kpiPnlDelta.className = 'text-[11px] font-mono-num text-warn mt-1';
+        }
+
+        // Exit reason + coarse data missed stop detection
+        if (state.resolution > 1 && fine.exitReason === 'Stop Loss' && res.exitReason !== 'Stop Loss') {
+          el.kpiExitReason.textContent = 'Missed Stop on Coarse Data!';
+          el.kpiExitReason.className = 'text-sm font-semibold text-warn truncate';
+          el.kpiExitSub.textContent = `1s hit SL at ${formatTime(fine.exitT)}`;
+        } else {
+          el.kpiExitReason.textContent = res.exitReason;
+          el.kpiExitReason.className = `text-sm font-semibold truncate ${res.exitReason === 'Take Profit' ? 'text-profit' : res.exitReason === 'Stop Loss' ? 'text-loss' : 'text-white'}`;
+          el.kpiExitSub.textContent = `at ${formatTime(res.exitT)}`;
+        }
+      }
+
+      function renderTape() {
+        const t = state.scrubIndex;
+        const snap = evaluateSpreadAtTick(state.legs, t, state.session);
+        const entrySnap = state.fineResult.entrySnapshot;
+
+        el.scrubTimestamp.textContent = `${formatTime(t)} (tick ${t})`;
+        el.scrubSpot.textContent = snap.spot.toFixed(2);
+        el.tapeMid.textContent = formatMoney(snap.mid);
+        el.tapeModeled.textContent = formatMoney(snap.modeledClose);
+        el.tapeNatural.textContent = formatMoney(snap.naturalClose);
+
+        const activeClose = pickClosePrice(snap, state.pricingModel);
+        const entryOpen = state.activeResult.entryPrice;
+        const livePnl = (entryOpen - activeClose) * CONTRACT_MULTIPLIER;
+        el.tapeLivePnl.textContent = formatMoney(livePnl, true);
+        el.tapeLivePnl.className = `ml-1 font-bold ${livePnl >= 0 ? 'text-profit' : 'text-loss'}`;
+
+        el.legTapeBody.innerHTML = '';
+        snap.legQuotes.forEach((q, idx) => {
+          const entryQ = entrySnap ? entrySnap.legQuotes[idx] : q;
+          const sign = q.action === 'SELL' ? 1 : -1;
+          const legPnl = sign * q.qty * (entryQ.mid - q.mid) * CONTRACT_MULTIPLIER;
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-surface2/50 transition';
+          tr.innerHTML = `
+            <td class="px-4 py-2 text-slate-300 font-medium">${q.id}</td>
+            <td class="px-3 py-2">
+              <span class="${q.action === 'SELL' ? 'text-loss' : 'text-profit'} font-semibold">${q.action}</span>
+              <span class="text-slate-400">${q.qty}x ${q.type}</span>
+            </td>
+            <td class="px-3 py-2 text-right text-slate-200">${q.strike}</td>
+            <td class="px-3 py-2 text-right text-profit">${q.bid.toFixed(2)}</td>
+            <td class="px-3 py-2 text-right text-loss">${q.ask.toFixed(2)}</td>
+            <td class="px-3 py-2 text-right text-white font-semibold">${q.mid.toFixed(2)}</td>
+            <td class="px-3 py-2 text-right text-slate-400">${q.width.toFixed(2)}</td>
+            <td class="px-4 py-2 text-right font-semibold ${legPnl >= 0 ? 'text-profit' : 'text-loss'}">${formatMoney(legPnl, true)}</td>
+          `;
+          el.legTapeBody.appendChild(tr);
+        });
+      }
+
+      // ============================================================
+      // 6. HIGH-DPI CANVAS CHART
+      // ============================================================
+      function drawChart() {
+        const canvas = el.priceChart;
+        const rect = canvas.parentElement.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+
+        const W = rect.width;
+        const H = rect.height;
+        const pad = { top: 20, right: 64, bottom: 28, left: 16 };
+        const plotW = W - pad.left - pad.right;
+        const plotH = H - pad.top - pad.bottom;
+
+        ctx.clearRect(0, 0, W, H);
+
+        const res = state.activeResult;
+        const fine = state.fineResult;
+        if (!res || !res.points.length) return;
+
+        const model = state.pricingModel;
+        const activeYs = res.points.map(p => pickClosePrice(p, model));
+        const fineYs = fine.points.map(p => pickClosePrice(p, model));
+
+        let minY = Math.min(...activeYs, res.tpPrice, res.slPrice, res.entryPrice);
+        let maxY = Math.max(...activeYs, res.tpPrice, res.slPrice, res.entryPrice);
+        if (state.showGhost) {
+          minY = Math.min(minY, ...fineYs);
+          maxY = Math.max(maxY, ...fineYs);
+        }
+        const ySpan = Math.max(0.5, maxY - minY);
+        minY -= ySpan * 0.1;
+        maxY += ySpan * 0.1;
+
+        const xOf = t => pad.left + (t / (SESSION_SECONDS - 1)) * plotW;
+        const yOf = val => pad.top + ((maxY - val) / (maxY - minY)) * plotH;
+
+        // Gridlines & Y-axis labels
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1;
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.fillStyle = '#64748b';
+        ctx.textAlign = 'left';
+
+        const gridSteps = 5;
+        for (let i = 0; i <= gridSteps; i++) {
+          const val = minY + ((maxY - minY) * i) / gridSteps;
+          const y = yOf(val);
+          ctx.beginPath();
+          ctx.moveTo(pad.left, y);
+          ctx.lineTo(W - pad.right, y);
+          ctx.stroke();
+          ctx.fillText(`$${val.toFixed(2)}`, W - pad.right + 6, y + 3);
+        }
+
+        // X-axis time labels
+        ctx.textAlign = 'center';
+        for (let i = 0; i <= 4; i++) {
+          const t = Math.floor(((SESSION_SECONDS - 1) * i) / 4);
+          ctx.fillText(formatTime(t), xOf(t), H - 8);
+        }
+
+        // Reference dashed lines: Entry, TP, SL
+        const drawHLine = (val, color, label) => {
+          const y = yOf(val);
+          ctx.save();
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(pad.left, y);
+          ctx.lineTo(W - pad.right, y);
+          ctx.stroke();
+          ctx.fillStyle = color;
+          ctx.textAlign = 'left';
+          ctx.font = 'bold 10px "JetBrains Mono", monospace';
+          ctx.fillText(label, pad.left + 6, y - 4);
+          ctx.restore();
+        };
+
+        drawHLine(res.entryPrice, '#94a3b8', `ENTRY $${res.entryPrice.toFixed(2)}`);
+        drawHLine(res.tpPrice, '#10b981', `TP $${res.tpPrice.toFixed(2)}`);
+        drawHLine(res.slPrice, '#f43f5e', `SL $${res.slPrice.toFixed(2)}`);
+
+        // Ghost 1s line (subtle overlay when viewing coarser resolutions)
+        if (state.showGhost && state.resolution > 1) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.45)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          fine.points.forEach((p, i) => {
+            const x = xOf(p.t);
+            const y = yOf(fineYs[i]);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Primary Active Resolution Line
+        ctx.save();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = state.resolution === 1 ? 1.8 : 2.4;
+        ctx.beginPath();
+        res.points.forEach((p, i) => {
+          const x = xOf(p.t);
+          const y = yOf(activeYs[i]);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.restore();
+
+        // Exit marker dot (Active)
+        const exX = xOf(res.exitT);
+        const exY = yOf(activeYs[res.exitIndex]);
+        ctx.beginPath();
+        ctx.arc(exX, exY, 5, 0, Math.PI * 2);
+        ctx.fillStyle = res.exitReason === 'Take Profit' ? '#10b981' : res.exitReason === 'Stop Loss' ? '#f43f5e' : '#38bdf8';
+        ctx.fill();
+        ctx.strokeStyle = '#0b0f17';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Vertical Scrubber Crosshair
+        const scrubX = xOf(state.scrubIndex);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.6)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(scrubX, pad.top);
+        ctx.lineTo(scrubX, H - pad.bottom);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // ============================================================
+      // 7. EVENT HANDLERS
+      // ============================================================
+      el.presetSelect.addEventListener('change', (e) => {
+        const val = e.target.value;
+        state.preset = val;
+        if (PRESETS[val]) {
+          state.legs = structuredClone(PRESETS[val]);
+          recompute();
+        }
+      });
+
+      el.resolutionSelect.addEventListener('change', (e) => {
+        state.resolution = Number(e.target.value);
+        recompute();
+      });
+
+      el.pricingModelSelect.addEventListener('change', (e) => {
+        state.pricingModel = e.target.value;
+        recompute();
+      });
+
+      el.regenBtn.addEventListener('click', () => {
+        state.session = generateSession();
+        state.scrubIndex = 0;
+        el.scrubberSlider.value = 0;
+        recompute();
+      });
+
+      el.addLegBtn.addEventListener('click', () => {
+        const n = state.legs.length + 1;
+        state.legs.push({
+          id: `custom_leg_${n}`,
+          action: n % 2 === 0 ? 'BUY' : 'SELL',
+          type: n % 2 === 0 ? 'CALL' : 'PUT',
+          qty: 1,
+          offset: (n % 2 === 0 ? 1 : -1) * 5,
+          ivBase: 0.16,
+          spreadWidth: 0.25,
+        });
+        el.presetSelect.value = 'custom';
+        recompute();
+      });
+
+      el.toggleJsonBtn.addEventListener('click', () => {
+        const isHidden = el.jsonDrawer.classList.toggle('hidden');
+        el.jsonChevron.style.transform = isHidden ? 'rotate(0deg)' : 'rotate(180deg)';
+      });
+
+      el.tpInput.addEventListener('input', (e) => {
+        state.takeProfitPct = Number(e.target.value);
+        el.tpValueLabel.textContent = `${state.takeProfitPct}%`;
+        recompute();
+      });
+
+      el.slInput.addEventListener('input', (e) => {
+        state.stopLossMult = Number(e.target.value);
+        el.slValueLabel.textContent = `${state.stopLossMult.toFixed(1)}x`;
+        recompute();
+      });
+
+      el.staleFilterToggle.addEventListener('change', (e) => {
+        state.staleFilterEnabled = e.target.checked;
+        el.staleTicksRow.classList.toggle('hidden', !state.staleFilterEnabled);
+        recompute();
+      });
+
+      el.staleTicksInput.addEventListener('change', (e) => {
+        state.staleFilterTicks = Math.max(2, Math.min(20, Number(e.target.value) || 3));
+        recompute();
+      });
+
+      el.ghostToggle.addEventListener('change', (e) => {
+        state.showGhost = e.target.checked;
+        drawChart();
+      });
+
+      // Scrubber
+      el.scrubberSlider.addEventListener('input', (e) => {
+        state.scrubIndex = Number(e.target.value);
+        renderTape();
+        drawChart();
+      });
+
+      // Click/drag on chart to scrub
+      let draggingChart = false;
+      const scrubFromPointer = (clientX) => {
+        const rect = el.priceChart.getBoundingClientRect();
+        const plotW = rect.width - 16 - 64;
+        const frac = Math.max(0, Math.min(1, (clientX - rect.left - 16) / plotW));
+        state.scrubIndex = Math.round(frac * (SESSION_SECONDS - 1));
+        el.scrubberSlider.value = state.scrubIndex;
+        renderTape();
+        drawChart();
+      };
+
+      el.priceChart.addEventListener('mousedown', (e) => { draggingChart = true; scrubFromPointer(e.clientX); });
+      window.addEventListener('mousemove', (e) => { if (draggingChart) scrubFromPointer(e.clientX); });
+      window.addEventListener('mouseup', () => { draggingChart = false; });
+
+      // Play / Pause playback
+      function stopPlayback() {
+        state.isPlaying = false;
+        clearInterval(state.playTimer);
+        el.playIcon.classList.remove('hidden');
+        el.pauseIcon.classList.add('hidden');
+      }
+
+      el.playPauseBtn.addEventListener('click', () => {
+        if (state.isPlaying) {
+          stopPlayback();
+        } else {
+          state.isPlaying = true;
+          el.playIcon.classList.add('hidden');
+          el.pauseIcon.classList.remove('hidden');
+          state.playTimer = setInterval(() => {
+            const step = Number(el.playSpeedSelect.value);
+            state.scrubIndex += step;
+            if (state.scrubIndex >= SESSION_SECONDS - 1) {
+              state.scrubIndex = SESSION_SECONDS - 1;
+              stopPlayback();
+            }
+            el.scrubberSlider.value = state.scrubIndex;
+            renderTape();
+            drawChart();
+          }, 50);
+        }
+      });
+
+      window.addEventListener('resize', drawChart);
+
+      // ============================================================
+      // 8. INITIALIZE ON LOAD
+      // ============================================================
+      window.onload = function () {
+        state.session = generateSession(20261218);
+        recompute();
+      };
+    })();
+  </script>
+</body>
+</html>
