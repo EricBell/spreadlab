@@ -7,8 +7,8 @@
 | Phase | Scope | State |
 |-------|-------|-------|
 | 1 | Scaffold, blueprint models, leg resolver, synthetic 1s quote generator | Done (#1) |
-| 2 | Backtest engine, multi-price evaluation, stale-quote filter, summary stats | Implemented on `phase-2-engine` (#3) |
-| 3 | FastAPI endpoints and the React UI | Not started (only `/api/health` and a placeholder page) |
+| 2 | Backtest engine, multi-price evaluation, stale-quote filter, summary stats | Done (#3) |
+| 3 | FastAPI endpoints and the React UI | Implemented on `phase-3-api-ui` (#5) |
 | 4 | `DataProvider` implementations (Theta Data / Databento) and a DuckDB/Parquet loader | Not started |
 
 The requirements are in `spreadlab_requirements_spec.md`. `spreadlab_options_spread_backtester_prototype.html` is a standalone UI mock on simulated data and is not part of the app.
@@ -37,9 +37,14 @@ backend/
     engine.py       two-phase backtest loop and exit rules
     results.py      Trade, TickRecord, summary and result models
     presets.py + presets/*.json   put credit, call debit, iron condor, iron butterfly
-    main.py         FastAPI app (health endpoint only so far)
+    api.py          /api/strategies, /api/backtest, /api/trades/{id}/ticks
+    storage.py      saved strategies as JSON files (presets are read-only)
+    main.py         FastAPI app
   tests/            models, resolver, synthetic data, pricing, engine, API
-frontend/           Next.js app; /api is proxied to the backend
+frontend/app/
+  page.tsx          state and orchestration (run, select trade, fetch ticks)
+  components/       StrategyBuilder, JsonEditor, Controls, Kpis, TradeList, TradeWorkspace, Chart (SVG)
+  lib/              API client, types, blueprint helpers, formatters
 spreadlab_requirements_spec.md
 spreadlab_options_spread_backtester_prototype.html
 ```
@@ -61,6 +66,8 @@ spreadlab_options_spread_backtester_prototype.html
   - stop loss wins a tie.
 - **Stale-quote filter.** With `ignore_zero_bid`, a sample where any leg has `bid <= 0` or `ask <= bid` can't trigger a TP or SL, can't enter, and doesn't reset a streak. `min_persistence_seconds` is converted to a number of samples at the resolution.
 - **Result metadata.** Every result carries `resolution` and `coarse_data_warning` (true above 1s).
+- **API.** `POST /api/backtest` takes a `strategy_id` or an inline `blueprint` and returns trades without ticks. `GET /api/trades/{id}/ticks?resolution=` re-samples a trade at any resolution, with TP/SL price lines. Runs are kept in memory (last 50), so a backend restart invalidates trade ids. `seed` picks the synthetic market. Saved strategies go to `backend/data/strategies/` (override with `SPREADLAB_STRATEGY_DIR`).
+- **UI.** The blueprint is the single source of truth: the builder, the JSON editor and the rule controls all edit the same object. The chart is hand-rolled SVG (min/max decimation keeps spikes), not a charting library.
 
 ## Running
 
@@ -78,6 +85,7 @@ The frontend proxies `/api/*` to `BACKEND_URL` (default `http://127.0.0.1:8000`)
 - **Stop-loss meaning.** `stop_loss_multiple` is a multiple of the initial credit or debit as a loss, not the "close at 2× credit" convention, so a multiple of 2.0 means losing 2× the credit. The prototype used the other convention.
 - **Speed.** Scanning at 1s calls the chain generator every second and is slow if entry never passes (about 4 seconds for 5 trading days with early entries).
 - **No holidays or overnight positions** in the synthetic market or the engine.
-- **No HTTP API for backtests yet.** Use `run_backtest(...)` from Python.
+- **Shared `.next` directory.** `next build` and `next dev` both write `frontend/.next`; building while a dev server runs breaks the dev server until it is restarted. Set `NEXT_DIST_DIR` to build elsewhere.
+- **`.gitignore` and `lib/`.** The Python template ignores `lib/`; `frontend/app/lib/` is re-included explicitly.
 - **Prototype vs spec.** The prototype's JSON view is read-only and its legs use fixed offsets from 5,800 rather than selectors.
 - **Issue-first rule.** Per the global `CLAUDE.md`, file a GitHub issue before implementing features.
