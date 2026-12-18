@@ -177,6 +177,55 @@ def _try_enter(
     )
 
 
+def _tick_record(
+    ts: datetime,
+    quotes: dict[str, Quote],
+    specs: list[tuple[str, str]],
+    cp: SpreadPrices,
+    pnl: float,
+    valid: bool,
+) -> TickRecord:
+    return TickRecord(
+        ts=ts,
+        underlying_price=quotes[specs[0][1]].underlying_price,
+        mid=round(cp.mid, 4),
+        natural=round(cp.natural, 4),
+        modeled=round(cp.modeled, 4),
+        pnl=round(pnl, 2),
+        valid=valid,
+        legs=[
+            LegTick(leg_id=leg_id, bid=quotes[cid].bid, ask=quotes[cid].ask)
+            for leg_id, cid in specs
+        ],
+    )
+
+
+def trade_ticks(
+    trade: Trade,
+    provider: QuoteProvider,
+    resolution: Resolution,
+    em: ExecutionModel,
+    multiplier: int = CONTRACT_MULTIPLIER,
+) -> list[TickRecord]:
+    """Re-sample an existing trade's open contracts at any resolution.
+
+    Uses the trade's own entry price, so the last tick at the trade's own
+    resolution reproduces its exit P&L.
+    """
+    res_s = RESOLUTION_SECONDS[resolution]
+    ids = [l.contract_id for l in trade.legs]
+    specs = [(l.leg_id, l.contract_id) for l in trade.legs]
+    qty = {l.contract_id: (l.qty if l.action == "BUY" else -l.qty) for l in trade.legs}
+    samples = _sample_quotes(provider, ids, trade.entry_ts, trade.exit_ts, res_s, [trade.exit_ts])
+    out = []
+    for ts, quotes in samples:
+        books = [LegBook(qty[c], quotes[c].bid, quotes[c].ask) for c in ids]
+        cp = close_prices(books, em.slippage_pct_of_spread)
+        pnl = (cp.get(em.pricing_mode) - trade.entry_price) * multiplier
+        out.append(_tick_record(ts, quotes, specs, cp, pnl, legs_valid(books)))
+    return out
+
+
 # --- position phase ----------------------------------------------------------
 
 
@@ -221,6 +270,7 @@ def _run_position(
     time_stop = datetime.combine(entry_ts.date(), _t(ex.time_stop)) if ex.time_stop else None
 
     ids = [r.contract_id for r in resolved]
+    specs = [(r.leg.id, r.contract_id) for r in resolved]
     samples = _sample_quotes(
         provider, ids, entry_ts, session_last, res_s,
         extra=[t for t in (time_stop, session_last) if t is not None],
@@ -248,21 +298,7 @@ def _run_position(
         valid = legs_valid(books)
         prices_at.append((cp, pnl, valid))
         if keep_ticks:
-            ticks.append(
-                TickRecord(
-                    ts=ts,
-                    underlying_price=quotes[ids[0]].underlying_price,
-                    mid=round(cp.mid, 4),
-                    natural=round(cp.natural, 4),
-                    modeled=round(cp.modeled, 4),
-                    pnl=round(pnl, 2),
-                    valid=valid,
-                    legs=[
-                        LegTick(leg_id=r.leg.id, bid=quotes[r.contract_id].bid, ask=quotes[r.contract_id].ask)
-                        for r in resolved
-                    ],
-                )
-            )
+            ticks.append(_tick_record(ts, quotes, specs, cp, pnl, valid))
         if i == 0 or exit_idx is not None:
             continue  # the entry sample is never an exit
         if time_stop and ts >= time_stop and (valid or not ignore_invalid):
@@ -298,9 +334,9 @@ def _run_position(
             )
             for r in resolved
         ],
-        entry_price=round(entry_price, 4),
-        exit_price=round(cp.get(mode), 4),
-        entry_credit=round(-entry_price, 4),
+        entry_price=entry_price,
+        exit_price=cp.get(mode),
+        entry_credit=-entry_price,
         pnl=round(pnl, 2),
         pnl_mid=round(pnl_mid, 2),
         slippage_drag=round(pnl_mid - pnl, 2),

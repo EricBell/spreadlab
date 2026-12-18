@@ -224,6 +224,11 @@ __marimo__/
 
 # Frontend (Next.js)
 node_modules/
-.next/
+.next*/
 next-env.d.ts
 *.tsbuildinfo
+
+# Saved strategies and local data
+backend/data/
+# Python template ignores lib/, but the frontend source lives here
+!frontend/app/lib/
