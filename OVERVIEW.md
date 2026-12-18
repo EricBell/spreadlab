@@ -90,6 +90,11 @@ The frontend proxies `/api/*` to `BACKEND_URL` (default `http://127.0.0.1:8000`)
 - **1s scanning is slow** when entry conditions rarely pass, because the chain is rebuilt every second. About 4 seconds for 5 trading days with early entries; much longer if entry fails for hours.
 - **Stop-loss meaning is unconfirmed.** `stop_loss_multiple` is read as a loss of that multiple of the credit/debit (see Notes), which differs from the prototype. The spec doesn't say which is intended.
 
+**Differences from the spec**
+- **Charting library.** The spec names Lightweight Charts, Recharts or ECharts; the charts are hand-rolled SVG (`frontend/app/components/Chart.tsx`) with no charting dependency.
+- **Underlying is ignored.** The blueprint's `underlying` field is not used to pick data. The synthetic market is SPX only, and the spec's `get_chain(ts, underlying, dte)` signature is not implemented: the current provider methods take no underlying. Phase 4 (#8) should settle this.
+- **Added blueprint field.** `max_trades_per_day` (default 1) is not in the spec's blueprint schema (see Notes).
+
 **API**
 - **Runs live in memory.** `POST /api/backtest` keeps the last 50 runs and their trade ids in the process. A backend restart (including `--reload`) invalidates them, and the ticks endpoint then returns 404.
 - **Saved strategies are local files** in `backend/data/strategies/`, with no per-user separation or locking.
