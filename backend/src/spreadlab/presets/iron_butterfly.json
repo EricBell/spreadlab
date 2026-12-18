@@ -1,0 +1,14 @@
+{
+  "id": "spx_0dte_ibf",
+  "name": "SPX 0DTE Iron Butterfly",
+  "underlying": "SPX",
+  "entry_rules": { "time_window": ["09:35:00", "14:00:00"], "max_concurrent_positions": 1, "min_credit": 1.00 },
+  "legs": [
+    { "id": "short_call", "action": "SELL", "type": "CALL", "qty": 1, "selector": { "by": "atm" }, "dte": 0 },
+    { "id": "short_put",  "action": "SELL", "type": "PUT",  "qty": 1, "selector": { "by": "offset_from_leg", "ref": "short_call", "strikes": 0 } },
+    { "id": "long_call",  "action": "BUY",  "type": "CALL", "qty": 1, "selector": { "by": "offset_from_leg", "ref": "short_call", "strikes": 4 } },
+    { "id": "long_put",   "action": "BUY",  "type": "PUT",  "qty": 1, "selector": { "by": "offset_from_leg", "ref": "short_call", "strikes": -4 } }
+  ],
+  "exit_rules": { "take_profit_pct": 0.50, "stop_loss_multiple": 2.0, "time_stop": "15:45:00" },
+  "execution_model": { "pricing_mode": "modeled", "slippage_pct_of_spread": 0.25, "stale_quote_filter": { "ignore_zero_bid": true, "min_persistence_seconds": 3 } }
+}
