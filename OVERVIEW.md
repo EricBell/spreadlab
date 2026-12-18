@@ -79,12 +79,30 @@ cd frontend && npm install && npm run dev                     # port 3000
 
 The frontend proxies `/api/*` to `BACKEND_URL` (default `http://127.0.0.1:8000`).
 
+## Known limitations
+
+**Not built yet**
+- **Real market data (Phase 4).** There is no `DataProvider` interface, Theta Data or Databento adapter, or DuckDB/Parquet loader. The engine depends on the lighter `QuoteProvider` protocol (`provider.py`), which only the synthetic generator implements.
+
+**Engine and data**
+- **Synthetic market only.** One underlying (SPX around 5,800), weekdays only, no holidays, regular session 09:30–16:00. Each day is independent of the day before.
+- **Intraday positions only.** A position still open at the last tick of its entry day is closed there (`end_of_data`); nothing is held overnight, so multi-day trades such as calendars can't be tested to expiry.
+- **1s scanning is slow** when entry conditions rarely pass, because the chain is rebuilt every second. About 4 seconds for 5 trading days with early entries; much longer if entry fails for hours.
+- **Stop-loss meaning is unconfirmed.** `stop_loss_multiple` is read as a loss of that multiple of the credit/debit (see Notes), which differs from the prototype. The spec doesn't say which is intended.
+
+**API**
+- **Runs live in memory.** `POST /api/backtest` keeps the last 50 runs and their trade ids in the process. A backend restart (including `--reload`) invalidates them, and the ticks endpoint then returns 404.
+- **Saved strategies are local files** in `backend/data/strategies/`, with no per-user separation or locking.
+
+**Frontend and testing**
+- **Layout checked at desktop width only,** in headless Chromium. Phone width and other browsers have not been tried.
+- **No frontend unit tests.** The UI was verified once by an ad-hoc headless-browser run whose script is not in the repo.
+- **No CI.** Nothing runs the backend tests, the type check or the build automatically.
+
 ## Notes & Gotchas
 
 - **`max_trades_per_day`** (default 1) is an addition to the spec's blueprint schema. It stops a one-position strategy from re-entering every second after an exit.
 - **Stop-loss meaning.** `stop_loss_multiple` is a multiple of the initial credit or debit as a loss, not the "close at 2× credit" convention, so a multiple of 2.0 means losing 2× the credit. The prototype used the other convention.
-- **Speed.** Scanning at 1s calls the chain generator every second and is slow if entry never passes (about 4 seconds for 5 trading days with early entries).
-- **No holidays or overnight positions** in the synthetic market or the engine.
 - **Shared `.next` directory.** `next build` and `next dev` both write `frontend/.next`; building while a dev server runs breaks the dev server until it is restarted. Set `NEXT_DIST_DIR` to build elsewhere.
 - **`.gitignore` and `lib/`.** The Python template ignores `lib/`; `frontend/app/lib/` is re-included explicitly.
 - **Prototype vs spec.** The prototype's JSON view is read-only and its legs use fixed offsets from 5,800 rather than selectors.
