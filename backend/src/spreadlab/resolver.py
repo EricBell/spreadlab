@@ -93,3 +93,17 @@ def resolve_legs(blueprint: StrategyBlueprint, chain: list[ChainEntry]) -> list[
         return resolved[leg_id]
 
     return [resolve(leg.id) for leg in blueprint.legs]
+
+
+def required_dtes(blueprint: StrategyBlueprint) -> set[int]:
+    """Every DTE a blueprint touches, so callers know which chains to load."""
+    by_id = {leg.id: leg for leg in blueprint.legs}
+
+    def dte_of(leg: Leg) -> int:
+        if leg.dte is not None:
+            return leg.dte
+        if isinstance(leg.selector, OffsetFromLegSelector):
+            return dte_of(by_id[leg.selector.ref])
+        return 0
+
+    return {dte_of(leg) for leg in blueprint.legs}

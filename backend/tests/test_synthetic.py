@@ -34,7 +34,7 @@ def test_ids_are_unique_and_parse_back():
     ids = [e.contract.id for e in chain]
     assert len(set(ids)) == len(ids)
     assert all(e.dte == 1 for e in chain)
-    contract, dte = gen._parse_contract(ids[10])
+    contract, dte = gen._parse_contract(ids[10], NOON.date())
     assert contract == chain[10].contract and dte == 1
 
 

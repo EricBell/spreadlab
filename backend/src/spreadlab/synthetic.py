@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 import random
 import zlib
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from .chain import ChainEntry, Contract, Quote
@@ -44,6 +45,12 @@ def black_scholes(
     return strike * disc * _norm_cdf(-d2) - spot * _norm_cdf(-d1), _norm_cdf(d1) - 1.0
 
 
+@dataclass(frozen=True)
+class _Session:
+    path: list[float]
+    spikes: list[tuple[float, float, float, float]]
+
+
 class SyntheticQuoteGenerator:
     def __init__(
         self,
@@ -66,52 +73,67 @@ class SyntheticQuoteGenerator:
         self.base_iv = base_iv
         self.stale_bid_prob = stale_bid_prob
 
-        rng = random.Random(seed)
+        self.n_spikes = n_spikes
+        self._sessions: dict[date, _Session] = {}
+
+    def _session(self, day: date) -> "_Session":
+        if day not in self._sessions:
+            self._sessions[day] = self._build_session(day)
+        return self._sessions[day]
+
+    def _build_session(self, day: date) -> "_Session":
+        rng = random.Random(f"{self.seed}:{day.isoformat()}")
         # Underlying path: seeded random walk with mild mean reversion.
-        spot, path = base_price, []
+        spot, path = self.base_price, []
         for _ in range(SESSION_SECONDS):
-            spot += rng.gauss(0, 0.45) + (base_price - spot) * 0.0005
+            spot += rng.gauss(0, 0.45) + (self.base_price - spot) * 0.0005
             path.append(spot)
         # Volatility spikes: (center second, width, price shock, intensity).
-        self.spikes = [
+        spikes = [
             (
                 rng.randrange(600, SESSION_SECONDS - 600),
                 rng.uniform(10, 30),
                 rng.choice([-1, 1]) * rng.uniform(6, 18),
                 rng.uniform(0.5, 1.0),
             )
-            for _ in range(n_spikes)
+            for _ in range(self.n_spikes)
         ]
-        self._path = [
-            p + sum(shock * math.exp(-0.5 * ((i - c) / w) ** 2) for c, w, shock, _ in self.spikes)
+        path = [
+            p + sum(shock * math.exp(-0.5 * ((i - c) / w) ** 2) for c, w, shock, _ in spikes)
             for i, p in enumerate(path)
         ]
+        return _Session(path=path, spikes=spikes)
 
     # -- time helpers ---------------------------------------------------------
 
     def _second_index(self, ts: datetime) -> int:
-        if ts.date() != self.session_date:
-            raise ValueError(f"{ts} is outside session date {self.session_date}")
-        open_dt = datetime.combine(self.session_date, SESSION_OPEN)
+        open_dt = datetime.combine(ts.date(), SESSION_OPEN)
         idx = int((ts - open_dt).total_seconds())
-        if not 0 <= idx < SESSION_SECONDS:
+        if ts.weekday() >= 5 or not 0 <= idx < SESSION_SECONDS:
             raise ValueError(f"{ts} is outside the regular session")
         return idx
 
-    def _ts(self, idx: int) -> datetime:
-        return datetime.combine(self.session_date, SESSION_OPEN) + timedelta(seconds=idx)
+    def _ts(self, day: date, idx: int) -> datetime:
+        return datetime.combine(day, SESSION_OPEN) + timedelta(seconds=idx)
+
+    def trading_days(self, start: date, end: date) -> list[date]:
+        """Weekdays in [start, end]; the synthetic market has no holidays."""
+        days = (start + timedelta(days=i) for i in range((end - start).days + 1))
+        return [d for d in days if d.weekday() < 5]
+
+    def session_bounds(self, day: date) -> tuple[datetime, datetime]:
+        """First and last 1-second timestamps of the day's regular session."""
+        return self._ts(day, 0), self._ts(day, SESSION_SECONDS - 1)
 
     # -- market state ---------------------------------------------------------
 
     def underlying_price(self, ts: datetime) -> float:
-        return round(self._path[self._second_index(ts)], 2)
+        return round(self._session(ts.date()).path[self._second_index(ts)], 2)
 
-    def stress(self, idx: int) -> float:
+    def stress(self, idx: int, day: date | None = None) -> float:
         """0 in calm markets, up to ~1 at the peak of a spike."""
-        return min(
-            1.0,
-            sum(k * math.exp(-0.5 * ((idx - c) / w) ** 2) for c, w, _, k in self.spikes),
-        )
+        spikes = self._session(day or self.session_date).spikes
+        return min(1.0, sum(k * math.exp(-0.5 * ((idx - c) / w) ** 2) for c, w, _, k in spikes))
 
     def _hash_unit(self, *parts: object) -> float:
         key = ":".join(str(p) for p in (self.seed, *parts)).encode()
@@ -119,8 +141,8 @@ class SyntheticQuoteGenerator:
 
     # -- contracts and quotes -------------------------------------------------
 
-    def contract(self, dte: int, strike: float, kind: str) -> Contract:
-        exp = self.session_date + timedelta(days=dte)
+    def contract(self, dte: int, strike: float, kind: str, day: date | None = None) -> Contract:
+        exp = (day or self.session_date) + timedelta(days=dte)
         code = "C" if kind == "CALL" else "P"
         return Contract(
             id=f"{self.underlying}_{exp:%Y%m%d}_{code}_{int(round(strike * 100)):08d}",
@@ -136,8 +158,9 @@ class SyntheticQuoteGenerator:
         return [center + i * self.strike_step for i in range(-n, n + 1)]
 
     def _quote(self, contract: Contract, dte: int, ts: datetime, idx: int) -> tuple[Quote, float]:
-        spot = self._path[idx]
-        stress = self.stress(idx)
+        day = ts.date()
+        spot = self._session(day).path[idx]
+        stress = self.stress(idx, day)
         t_years = (dte * SESSION_SECONDS + (SESSION_SECONDS - idx)) / SECONDS_PER_YEAR
         moneyness = math.log(contract.strike / spot)
         # Mild skew (puts richer) plus a stress-driven IV bump.
@@ -166,7 +189,7 @@ class SyntheticQuoteGenerator:
         entries = []
         for strike in self.strikes():
             for kind in ("CALL", "PUT"):
-                contract = self.contract(dte, strike, kind)
+                contract = self.contract(dte, strike, kind, ts.date())
                 quote, delta = self._quote(contract, dte, ts, idx)
                 entries.append(ChainEntry(contract=contract, quote=quote, delta=delta, dte=dte))
         return entries
@@ -179,17 +202,18 @@ class SyntheticQuoteGenerator:
         resolution_seconds: int = 1,
     ) -> dict[str, list[Quote]]:
         """Quotes for the given contracts, sampled every ``resolution_seconds``."""
-        by_id = {cid: self._parse_contract(cid) for cid in contract_ids}
+        day = start_ts.date()
+        by_id = {cid: self._parse_contract(cid, day) for cid in contract_ids}
         start, end = self._second_index(start_ts), self._second_index(end_ts)
         out: dict[str, list[Quote]] = {cid: [] for cid in contract_ids}
         for idx in range(start, end + 1, resolution_seconds):
-            ts = self._ts(idx)
+            ts = self._ts(day, idx)
             for cid in contract_ids:
                 contract, dte = by_id[cid]
                 out[cid].append(self._quote(contract, dte, ts, idx)[0])
         return out
 
-    def _parse_contract(self, contract_id: str) -> tuple[Contract, int]:
+    def _parse_contract(self, contract_id: str, day: date) -> tuple[Contract, int]:
         try:
             underlying, exp_s, code, strike_s = contract_id.split("_")
             exp = datetime.strptime(exp_s, "%Y%m%d").date()
@@ -197,7 +221,7 @@ class SyntheticQuoteGenerator:
             kind = {"C": "CALL", "P": "PUT"}[code]
         except (ValueError, KeyError) as exc:
             raise KeyError(f"malformed contract id: {contract_id}") from exc
-        dte = (exp - self.session_date).days
+        dte = (exp - day).days
         if underlying != self.underlying or dte < 0 or strike not in self.strikes():
             raise KeyError(f"unknown contract id: {contract_id}")
-        return self.contract(dte, strike, kind), dte
+        return self.contract(dte, strike, kind, day), dte
