@@ -71,11 +71,11 @@ cd frontend && BACKEND_URL=http://127.0.0.1:8001 npm run dev
 - Summary stats: net P&L, win rate, max drawdown and slippage drag.
 - A spread price chart with take-profit and stop-loss lines. It can overlay the 1-second price path on coarser runs.
 - A tick-by-tick trade playback scrubber that shows each leg's bid and ask.
-- A built-in simulated 1-second quote generator, so the app runs and can be demoed without paid data. Real providers such as Theta Data or Databento are planned to plug in later.
+- A built-in simulated 1-second quote generator, so the app runs and can be demoed without paid data. Using real SPY underlying prices with modeled options is planned (#16); real option quotes are not.
 
 ## Tech stack
 
-- **Backend:** Python, FastAPI and Pydantic. DuckDB or Polars over Parquet quote files is planned for real data.
+- **Backend:** Python, FastAPI and Pydantic. A local cache of real underlying history is planned (#16).
 - **Frontend:** Next.js and React (TypeScript) with Tailwind CSS.
 
 ## Repo contents

@@ -8,8 +8,8 @@
 |-------|-------|-------|
 | 1 | Scaffold, blueprint models, leg resolver, synthetic 1s quote generator | Done (#1) |
 | 2 | Backtest engine, multi-price evaluation, stale-quote filter, summary stats | Done (#3) |
-| 3 | FastAPI endpoints and the React UI | Implemented on `phase-3-api-ui` (#5) |
-| 4 | `DataProvider` implementations (Theta Data / Databento) and a DuckDB/Parquet loader | Not started |
+| 3 | FastAPI endpoints and the React UI | Done (#5) |
+| 4 | Real market data | Re-planned. The original provider-interface scope (#8) was closed as not planned. Now: real underlying history for the generator (#16) and multi-day positions (#15). Both are filed, not started. |
 
 The requirements are in `spreadlab_requirements_spec.md`. `spreadlab_options_spread_backtester_prototype.html` is a standalone UI mock on simulated data and is not part of the app.
 
@@ -82,16 +82,17 @@ The frontend proxies `/api/*` to `BACKEND_URL` (default `http://127.0.0.1:8000`)
 ## Known limitations
 
 **Not built yet**
-- **Real market data (Phase 4).** There is no `DataProvider` interface, Theta Data or Databento adapter, or DuckDB/Parquet loader. The engine depends on the lighter `QuoteProvider` protocol (`provider.py`), which only the synthetic generator implements.
+- **Real market data.** All quotes are synthetic. There is no `DataProvider` interface, vendor adapter or Parquet/DuckDB loader (#8, closed as not planned). Real underlying prices feeding the generator are planned in #16; real option quotes are not planned. The engine depends on the `QuoteProvider` protocol (`provider.py`), which only the synthetic generator implements.
+- **Multi-day positions.** Planned in #15 (see Engine and data below).
 
 **Engine and data**
 - **Synthetic market only.** One underlying (SPX around 5,800), weekdays only, no holidays, regular session 09:30–16:00. Each day is independent of the day before.
-- **Intraday positions only.** A position still open at the last tick of its entry day is closed there (`end_of_data`); nothing is held overnight, so multi-day trades such as calendars can't be tested to expiry.
+- **Intraday positions only.** A position still open at the last tick of its entry day is closed there (`end_of_data`); nothing is held overnight, so multi-day trades such as ~45DTE spreads or calendars can't be tested to expiry. Planned in #15.
 - **1s scanning is slow** when entry conditions rarely pass, because the chain is rebuilt every second. About 4 seconds for 5 trading days with early entries; much longer if entry fails for hours.
 
 **Differences from the spec**
 - **Charting library.** The spec names Lightweight Charts, Recharts or ECharts; the charts are hand-rolled SVG (`frontend/app/components/Chart.tsx`) with no charting dependency.
-- **Underlying is ignored.** The blueprint's `underlying` field is not used to pick data. The synthetic market is SPX only, and the spec's `get_chain(ts, underlying, dte)` signature is not implemented: the current provider methods take no underlying. Phase 4 (#8) should settle this.
+- **Underlying is ignored.** The blueprint's `underlying` field is not used to pick data. The synthetic market is SPX only, and the spec's `get_chain(ts, underlying, dte)` signature is not implemented: the current provider methods take no underlying. Real-data work (#16) and multi-day positions (#15) will need it settled.
 - **Added blueprint field.** `max_trades_per_day` (default 1) is not in the spec's blueprint schema (see Notes).
 
 **API**
