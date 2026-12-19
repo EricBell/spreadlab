@@ -61,7 +61,7 @@ spreadlab_options_spread_backtester_prototype.html
 - **Prices.** Signed legs (BUY = +qty, SELL = −qty). `mid` is the sum of mids. `natural` is worst case (open: buy at ask, sell at bid; close: the reverse). `modeled = mid + slippage × (natural − mid)`. P&L per share = close price − open price; slippage drag = P&L at mid − P&L in the run's pricing mode.
 - **Exit rules**, with B = |entry price|:
   - take profit when P&L ≥ `take_profit_pct` × B
-  - stop loss when P&L ≤ −`stop_loss_multiple` × B
+  - stop loss, by spread type: credit spreads use `credit_stop_loss_multiple` N (close when the spread costs N× the credit to buy back, so P&L ≤ −(N−1) × B, N > 1); debit spreads use `debit_stop_loss_pct` (P&L ≤ −pct × B, 0 < pct ≤ 1). Setting the other type's field is an error (HTTP 422 from the API)
   - time stop at the first valid sample at or after `time_stop`
   - stop loss wins a tie.
 - **Stale-quote filter.** With `ignore_zero_bid`, a sample where any leg has `bid <= 0` or `ask <= bid` can't trigger a TP or SL, can't enter, and doesn't reset a streak. `min_persistence_seconds` is converted to a number of samples at the resolution.
@@ -88,7 +88,6 @@ The frontend proxies `/api/*` to `BACKEND_URL` (default `http://127.0.0.1:8000`)
 - **Synthetic market only.** One underlying (SPX around 5,800), weekdays only, no holidays, regular session 09:30–16:00. Each day is independent of the day before.
 - **Intraday positions only.** A position still open at the last tick of its entry day is closed there (`end_of_data`); nothing is held overnight, so multi-day trades such as calendars can't be tested to expiry.
 - **1s scanning is slow** when entry conditions rarely pass, because the chain is rebuilt every second. About 4 seconds for 5 trading days with early entries; much longer if entry fails for hours.
-- **Stop-loss meaning is unconfirmed.** `stop_loss_multiple` is read as a loss of that multiple of the credit/debit (see Notes), which differs from the prototype. The spec doesn't say which is intended.
 
 **Differences from the spec**
 - **Charting library.** The spec names Lightweight Charts, Recharts or ECharts; the charts are hand-rolled SVG (`frontend/app/components/Chart.tsx`) with no charting dependency.
@@ -115,7 +114,7 @@ Stop and exit ideas that were considered and deliberately not built yet. Each wo
 ## Notes & Gotchas
 
 - **`max_trades_per_day`** (default 1) is an addition to the spec's blueprint schema. It stops a one-position strategy from re-entering every second after an exit.
-- **Stop-loss meaning.** `stop_loss_multiple` is a multiple of the initial credit or debit as a loss, not the "close at 2× credit" convention, so a multiple of 2.0 means losing 2× the credit. The prototype used the other convention.
+- **Stop-loss meaning.** Credit spreads close when the buyback costs N× the credit (`credit_stop_loss_multiple`), so 2.0 on a 1.00 credit is a 1.00 loss, matching the prototype. Debit spreads use `debit_stop_loss_pct`, a fraction of the debit lost. The spread type is decided at entry from the sign of the entry price, so a blueprint is one type or the other. A stop at or beyond the position's maximum loss at expiry can never fire; the run reports a warning (`warnings`, `stop_loss_unreachable` on the trade). The max-loss check assumes all legs expire together and ignores slippage.
 - **Shared `.next` directory.** `next build` and `next dev` both write `frontend/.next`; building while a dev server runs breaks the dev server until it is restarted. Set `NEXT_DIST_DIR` to build elsewhere.
 - **`.gitignore` and `lib/`.** The Python template ignores `lib/`; `frontend/app/lib/` is re-included explicitly.
 - **Prototype vs spec.** The prototype's JSON view is read-only and its legs use fixed offsets from 5,800 rather than selectors.

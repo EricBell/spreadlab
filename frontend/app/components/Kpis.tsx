@@ -20,6 +20,20 @@ export function CoarseBanner({ result }: { result: BacktestResult }) {
   );
 }
 
+export function WarningsBanner({ result }: { result: BacktestResult }) {
+  if (!result.warnings?.length) return null;
+  return (
+    <div
+      role="alert"
+      className="rounded-xl border border-warn/30 bg-warn/10 px-4 py-2 text-xs text-amber-300"
+    >
+      {result.warnings.map((w) => (
+        <div key={w}>{w}</div>
+      ))}
+    </div>
+  );
+}
+
 function Kpi({ label, value, sub, tone = "text-white" }: { label: string; value: string; sub?: string; tone?: string }) {
   return (
     <div className="rounded-xl border border-border bg-surface p-3.5">

@@ -7,6 +7,6 @@
     { "id": "short_put", "action": "SELL", "type": "PUT", "qty": 1, "selector": { "by": "delta", "value": -0.15 }, "dte": 0 },
     { "id": "long_put",  "action": "BUY",  "type": "PUT", "qty": 1, "selector": { "by": "offset_from_leg", "ref": "short_put", "strikes": -2 } }
   ],
-  "exit_rules": { "take_profit_pct": 0.50, "stop_loss_multiple": 2.0, "time_stop": "15:45:00" },
+  "exit_rules": { "take_profit_pct": 0.50, "credit_stop_loss_multiple": 2.0, "time_stop": "15:45:00" },
   "execution_model": { "pricing_mode": "modeled", "slippage_pct_of_spread": 0.25, "stale_quote_filter": { "ignore_zero_bid": true, "min_persistence_seconds": 3 } }
 }

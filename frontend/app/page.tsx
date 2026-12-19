@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Controls from "./components/Controls";
-import { CoarseBanner, KpiStrip } from "./components/Kpis";
+import { CoarseBanner, KpiStrip, WarningsBanner } from "./components/Kpis";
 import StrategyBuilder from "./components/StrategyBuilder";
 import TradeList from "./components/TradeList";
 import TradeWorkspace from "./components/TradeWorkspace";
@@ -166,6 +166,7 @@ export default function Home() {
           {result && (
             <>
               <CoarseBanner result={result} />
+              <WarningsBanner result={result} />
               <KpiStrip result={result} />
               <TradeList result={result} selectedId={selectedId} onSelect={setSelectedId} />
               {trade && (

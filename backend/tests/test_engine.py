@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from spreadlab.chain import ChainEntry, Contract, Quote
-from spreadlab.engine import run_backtest
+from spreadlab.engine import StopRuleError, run_backtest
 from spreadlab.models import StrategyBlueprint
 from spreadlab.presets import load_presets
 from spreadlab.synthetic import SyntheticQuoteGenerator
@@ -77,7 +77,7 @@ def blueprint(*, tp=None, sl=None, time_stop="15:45:00", min_credit=None, mode="
             {"id": "short", "action": "SELL", "type": "PUT", "selector": {"by": "fixed_strike", "value": 5800}},
             {"id": "long", "action": "BUY", "type": "PUT", "selector": {"by": "fixed_strike", "value": 5795}},
         ],
-        "exit_rules": {"take_profit_pct": tp, "stop_loss_multiple": sl, "time_stop": time_stop},
+        "exit_rules": {"take_profit_pct": tp, "credit_stop_loss_multiple": sl, "time_stop": time_stop},
         "execution_model": {"pricing_mode": mode, "slippage_pct_of_spread": 0.25,
                             "stale_quote_filter": stale},
     })
@@ -111,7 +111,7 @@ def test_take_profit_fires_on_exact_second():
         if idx >= sec(9, 36):
             return {SHORT: (0.90, 1.10), LONG: (0.05, 0.15)}
         return BASE
-    r = run(script, blueprint(tp=0.5, sl=2.0))
+    r = run(script, blueprint(tp=0.5, sl=3.0))
     (t,) = r.trades
     assert t.exit_reason == "take_profit"
     assert t.exit_ts == datetime(2026, 1, 5, 9, 36, 0)
@@ -125,7 +125,7 @@ def test_stop_loss_and_sl_beats_tp_priority():
         if idx >= sec(9, 40):
             return {SHORT: (6.0, 6.2), LONG: (1.0, 1.2)}
         return BASE
-    (t,) = run(script, blueprint(tp=0.5, sl=1.0)).trades
+    (t,) = run(script, blueprint(tp=0.5, sl=2.0)).trades
     assert (t.exit_reason, t.pnl) == ("stop_loss", pytest.approx(-300.0))
     assert t.exit_ts == datetime(2026, 1, 5, 9, 40, 0)
 
@@ -141,19 +141,19 @@ def spike(seconds, start=sec(9, 40), bid=(6.0, 6.2)):
 
 def test_persistence_blocks_short_spike_but_not_sustained_one():
     stale = {"ignore_zero_bid": False, "min_persistence_seconds": 3}
-    short = run(spike(2), blueprint(sl=1.0, stale=stale)).trades[0]
+    short = run(spike(2), blueprint(sl=2.0, stale=stale)).trades[0]
     assert short.exit_reason == "time_stop"            # 2s < 3s: ignored
-    sustained = run(spike(5), blueprint(sl=1.0, stale=stale)).trades[0]
+    sustained = run(spike(5), blueprint(sl=2.0, stale=stale)).trades[0]
     assert sustained.exit_reason == "stop_loss"
     assert sustained.exit_ts == datetime(2026, 1, 5, 9, 40, 2)  # third consecutive second
-    no_filter = run(spike(1), blueprint(sl=1.0)).trades[0]
+    no_filter = run(spike(1), blueprint(sl=2.0)).trades[0]
     assert no_filter.exit_reason == "stop_loss"        # one glitchy tick is enough
 
 
 def test_persistence_counts_samples_at_coarse_resolution():
     # At 1m resolution 3 seconds rounds up to one sample.
     stale = {"ignore_zero_bid": False, "min_persistence_seconds": 3}
-    t = run(spike(120), blueprint(sl=1.0, stale=stale), res="1m").trades[0]
+    t = run(spike(120), blueprint(sl=2.0, stale=stale), res="1m").trades[0]
     assert t.exit_reason == "stop_loss"
 
 
@@ -165,8 +165,8 @@ def test_zero_bid_ticks_are_ignored_only_when_filter_on():
             return {SHORT: (0.0, 12.0), LONG: (1.0, 1.2)}  # mid 6.0 -> P&L -$290
         return BASE
     on = {"ignore_zero_bid": True, "min_persistence_seconds": 1}
-    assert run(glitch, blueprint(sl=1.0, stale=on)).trades[0].exit_reason == "time_stop"
-    assert run(glitch, blueprint(sl=1.0)).trades[0].exit_reason == "stop_loss"
+    assert run(glitch, blueprint(sl=2.0, stale=on)).trades[0].exit_reason == "time_stop"
+    assert run(glitch, blueprint(sl=2.0)).trades[0].exit_reason == "stop_loss"
 
 
 def test_stale_quote_at_entry_skips_that_scan():
@@ -193,8 +193,8 @@ def test_time_stop_is_honoured_at_every_resolution():
 def test_coarse_resolution_hides_a_brief_spike():
     # A 20s stop-loss spike is caught at 1s but missed entirely at 5m sampling.
     script = spike(20, start=sec(10, 3, 7))
-    fine = run(script, blueprint(sl=1.0), res="1s")
-    coarse = run(script, blueprint(sl=1.0), res="5m")
+    fine = run(script, blueprint(sl=2.0), res="1s")
+    coarse = run(script, blueprint(sl=2.0), res="5m")
     assert fine.trades[0].exit_reason == "stop_loss" and not fine.coarse_data_warning
     assert coarse.trades[0].exit_reason == "time_stop" and coarse.coarse_data_warning
 
@@ -219,7 +219,7 @@ def test_summary_stats_across_days():
             return {SHORT: (0.90, 1.10), LONG: (0.05, 0.15)} if day == D1 else \
                    {SHORT: (6.0, 6.2), LONG: (1.0, 1.2)}
         return BASE
-    r = run(script, blueprint(tp=0.5, sl=1.0), end=D2)
+    r = run(script, blueprint(tp=0.5, sl=2.0), end=D2)
     s = r.summary
     assert (s.n_trades, s.win_rate, s.net_pnl, s.max_drawdown) == (2, 0.5, -190.0, 300.0)
     assert [p.equity for p in r.equity_curve] == [110.0, -190.0]
@@ -274,3 +274,67 @@ def test_same_blueprint_runs_at_1s_and_5m(ic):
 def test_weekends_are_skipped(ic):
     r = run_backtest(ic, SyntheticQuoteGenerator(seed=5), date(2026, 1, 9), date(2026, 1, 12), "5m", keep_ticks=False)
     assert {t.entry_ts.date() for t in r.trades} == {date(2026, 1, 9), date(2026, 1, 12)}
+
+
+# --- stop-loss conventions (issue #12) -------------------------------------------
+
+
+def custom(exit_rules, *, buy_high=False, width_legs=None):
+    """The fixture spread with arbitrary exit rules; buy_high makes it a debit spread."""
+    bp = blueprint()
+    data = bp.model_dump()
+    data["exit_rules"] = {"time_stop": "15:45:00", **exit_rules}
+    if buy_high:
+        data["legs"][0]["action"], data["legs"][1]["action"] = "BUY", "SELL"
+    return StrategyBlueprint.model_validate(data)
+
+
+def drop_at_940(day, idx):
+    if idx >= sec(9, 40):
+        return {SHORT: (2.0, 2.2), LONG: (1.0, 1.2)}   # mid spread 3.10-1.10 -> 1.00
+    return BASE
+
+
+def test_credit_stop_closes_at_n_times_the_credit():
+    # Credit 2.00 (mid), N = 1.4: stop when the buyback reaches 2.80 (a $80 loss);
+    # the scripted move takes it to 3.00, so the trade closes with a $100 loss.
+    def script(day, idx):
+        if idx >= sec(9, 40):
+            return {SHORT: (4.0, 4.2), LONG: (1.0, 1.2)}   # buyback 3.10 - 1.10 = 3.00
+        return BASE
+    (t,) = run(script, custom({"credit_stop_loss_multiple": 1.4})).trades
+    assert (t.exit_reason, t.pnl) == ("stop_loss", pytest.approx(-100.0))
+    # N = 2.0 needs a buyback of 4.00, so the same move does not stop it out.
+    (t,) = run(script, custom({"credit_stop_loss_multiple": 2.0})).trades
+    assert t.exit_reason == "time_stop"
+
+
+def test_debit_stop_closes_after_losing_a_fraction_of_the_debit():
+    # Debit 2.00 at mid; a 40% stop fires at a $80 loss; the move takes it to 1.00 ($100 loss).
+    (t,) = run(drop_at_940, custom({"debit_stop_loss_pct": 0.4}, buy_high=True)).trades
+    assert t.entry_price == pytest.approx(2.0)
+    assert (t.exit_reason, t.pnl) == ("stop_loss", pytest.approx(-100.0))
+    (t,) = run(drop_at_940, custom({"debit_stop_loss_pct": 0.8}, buy_high=True)).trades
+    assert t.exit_reason == "time_stop"
+
+
+def test_wrong_stop_field_for_the_spread_type_is_an_error():
+    with pytest.raises(StopRuleError, match="debit spread"):
+        run(constant, custom({"credit_stop_loss_multiple": 2.0}, buy_high=True))
+    with pytest.raises(StopRuleError, match="credit spread"):
+        run(constant, custom({"debit_stop_loss_pct": 0.5}))
+
+
+def test_stop_field_bounds():
+    for bad in ({"credit_stop_loss_multiple": 1.0}, {"debit_stop_loss_pct": 1.5},
+                {"debit_stop_loss_pct": 0}, {"stop_loss_multiple": 2.0}):
+        with pytest.raises(ValueError):
+            custom(bad)
+
+
+def test_unreachable_stop_warns():
+    # Width 5, credit 2.00 -> max loss 3.00. N = 4.0 would need a $6.00 loss.
+    r = run(constant, custom({"credit_stop_loss_multiple": 4.0}))
+    assert r.trades[0].stop_loss_unreachable and len(r.warnings) == 1
+    r = run(constant, custom({"credit_stop_loss_multiple": 2.0}))
+    assert not r.trades[0].stop_loss_unreachable and r.warnings == []

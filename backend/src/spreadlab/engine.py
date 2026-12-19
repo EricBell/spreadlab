@@ -8,7 +8,8 @@ entry day is closed there (``end_of_data``).
 
 Exit semantics, with B = |entry price| (the credit received or debit paid):
 * take profit  - P&L >= take_profit_pct * B
-* stop loss    - P&L <= -stop_loss_multiple * B
+* stop loss    - credit: P&L <= -(credit_stop_loss_multiple - 1) * B (close at N x the
+                 credit); debit: P&L <= -debit_stop_loss_pct * B
 * time stop    - first valid sample at or after ``time_stop``
 Stop loss wins if both are breached on the same sample. All triggers are
 evaluated on the closing price in the run's pricing mode.
@@ -20,7 +21,7 @@ import math
 from datetime import date, datetime, time, timedelta
 
 from .chain import ChainEntry, Quote
-from .models import RESOLUTION_SECONDS, ExecutionModel, Resolution, StrategyBlueprint
+from .models import RESOLUTION_SECONDS, ExecutionModel, ExitRules, Resolution, StrategyBlueprint
 from .pricing import (
     LegBook,
     PricingMode,
@@ -43,6 +44,54 @@ from .results import (
 )
 
 CONTRACT_MULTIPLIER = 100
+
+
+class StopRuleError(ValueError):
+    """The blueprint sets a stop-loss field that doesn't match the spread type."""
+
+
+def stop_loss_pnl(ex: ExitRules, entry_price: float) -> float | None:
+    """Per-share P&L (negative) at which the stop fires, or None if there is no stop.
+
+    Entry price is negative for a credit spread. Credit spreads use
+    ``credit_stop_loss_multiple`` (close at N x the credit, a loss of (N-1) x the
+    credit); debit spreads use ``debit_stop_loss_pct`` (a fraction of the debit lost).
+    Setting the other spread type's field is an error, not silently ignored.
+    """
+    basis = abs(entry_price)
+    if entry_price < 0:
+        if ex.debit_stop_loss_pct is not None:
+            raise StopRuleError(
+                "debit_stop_loss_pct is set but the entry is a credit spread; "
+                "use credit_stop_loss_multiple"
+            )
+        n = ex.credit_stop_loss_multiple
+        return None if n is None else -(n - 1) * basis
+    if ex.credit_stop_loss_multiple is not None:
+        raise StopRuleError(
+            "credit_stop_loss_multiple is set but the entry is a debit spread; "
+            "use debit_stop_loss_pct"
+        )
+    pct = ex.debit_stop_loss_pct
+    return None if pct is None else -pct * basis
+
+
+def _max_loss_per_share(resolved: list[ResolvedLeg], entry_price: float) -> float | None:
+    """Worst loss at expiry per share, or None if it is unbounded (naked short call)."""
+    strikes = sorted({r.strike for r in resolved})
+
+    def value(spot: float) -> float:
+        total = 0.0
+        for r in resolved:
+            k = r.strike
+            intrinsic = max(spot - k, 0.0) if r.leg.type == "CALL" else max(k - spot, 0.0)
+            total += r.signed_qty * intrinsic
+        return total
+
+    if sum(r.signed_qty for r in resolved if r.leg.type == "CALL") < 0:
+        return None
+    worst = min(value(s) for s in [0.0, *strikes])
+    return max(0.0, entry_price - worst)
 
 
 def _t(value: str) -> time:
@@ -86,7 +135,18 @@ def run_backtest(
         summary=_summarize(trades, curve),
         equity_curve=curve,
         trades=trades,
+        warnings=_warnings(trades),
     )
+
+
+def _warnings(trades: list[Trade]) -> list[str]:
+    n = sum(t.stop_loss_unreachable for t in trades)
+    if not n:
+        return []
+    return [
+        f"The stop loss is at or beyond the maximum possible loss on {n} trade(s), "
+        "so it can never fire. Tighten it or widen the spread."
+    ]
 
 
 def _summarize(trades: list[Trade], curve: list[EquityPoint]) -> BacktestSummary:
@@ -279,7 +339,10 @@ def _run_position(
     entry_price = entry_open.get(mode)
     basis = abs(entry_price)
     tp_level = ex.take_profit_pct * basis * multiplier if ex.take_profit_pct else None
-    sl_level = -ex.stop_loss_multiple * basis * multiplier if ex.stop_loss_multiple else None
+    sl_pnl = stop_loss_pnl(ex, entry_price)
+    sl_level = None if sl_pnl is None else sl_pnl * multiplier
+    max_loss = _max_loss_per_share(resolved, entry_price)
+    sl_unreachable = sl_pnl is not None and max_loss is not None and -sl_pnl >= max_loss
 
     sq = em.stale_quote_filter
     ignore_invalid = bool(sq and sq.ignore_zero_bid)
@@ -340,5 +403,6 @@ def _run_position(
         pnl=round(pnl, 2),
         pnl_mid=round(pnl_mid, 2),
         slippage_drag=round(pnl_mid - pnl, 2),
+        stop_loss_unreachable=sl_unreachable,
         ticks=ticks,
     )
