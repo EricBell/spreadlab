@@ -1,7 +1,7 @@
 """The data interface the backtest engine depends on.
 
-``SyntheticQuoteGenerator`` implements it today. Phase 4 adds Theta Data /
-Databento / Parquet providers behind the same shape.
+``SyntheticQuoteGenerator`` implements it today. Other sources (for example a
+real underlying price series, see issue #16) would plug in behind the same shape.
 """
 
 from __future__ import annotations
