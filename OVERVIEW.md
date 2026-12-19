@@ -104,6 +104,14 @@ The frontend proxies `/api/*` to `BACKEND_URL` (default `http://127.0.0.1:8000`)
 - **No frontend unit tests.** The UI was verified once by an ad-hoc headless-browser run whose script is not in the repo.
 - **No CI.** Nothing runs the backend tests, the type check or the build automatically.
 
+## Left out
+
+Stop and exit ideas that were considered and deliberately not built yet. Each would need its own issue.
+
+- **Stops on the underlying.** Exit when the underlying (for example SPX or SPY) trades through a chosen price level, such as the entry trigger or an invalidation level, whatever the spread is worth. Spread prices are noisy and wide bid/ask can make a stop on the spread price unreliable, so a level on the underlying is often the better signal. The engine's exits (take profit, stop loss, time stop) all look at the spread's own price.
+- **Short-strike-touch exit.** For credit spreads, exit as soon as the underlying trades through the strike that was sold, regardless of the spread's price. It avoids holding the position until max loss (spread width minus credit), which is a common way credit-spread accounts are damaged. It needs the underlying's price against the short leg's strike on every sample.
+- **Decision-point alerts.** A marker halfway between the entry price and the short strike where the trader makes an active choice to close, adjust or hold. A backtest has no human in the loop, so this would be either a flagged event on the trade or a configurable rule that exits or pauses at that level.
+
 ## Notes & Gotchas
 
 - **`max_trades_per_day`** (default 1) is an addition to the spec's blueprint schema. It stops a one-position strategy from re-entering every second after an exit.
