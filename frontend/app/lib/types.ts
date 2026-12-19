@@ -35,7 +35,8 @@ export interface Blueprint {
   legs: Leg[];
   exit_rules: {
     take_profit_pct: number | null;
-    stop_loss_multiple: number | null;
+    credit_stop_loss_multiple: number | null;
+    debit_stop_loss_pct: number | null;
     time_stop: string | null;
   };
   execution_model: {
@@ -93,6 +94,7 @@ export interface BacktestResult {
   summary: Summary;
   equity_curve: { ts: string; equity: number }[];
   trades: Trade[];
+  warnings: string[];
 }
 
 export interface Tick {

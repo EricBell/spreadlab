@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from . import storage
-from .engine import run_backtest, trade_ticks
+from .engine import StopRuleError, run_backtest, stop_loss_pnl, trade_ticks
 from .models import RESOLUTION_SECONDS, ExecutionModel, Resolution, StrategyBlueprint
 from .presets import load_presets
 from .results import BacktestResult, TickRecord, Trade
@@ -110,10 +110,13 @@ def backtest(req: BacktestRequest) -> BacktestResponse:
     else:
         bp = req.blueprint
     em = req.execution_model or bp.execution_model
-    result = run_backtest(
-        bp, _provider(req.seed), req.start_date, req.end_date, req.resolution, em,
-        keep_ticks=False,
-    )
+    try:
+        result = run_backtest(
+            bp, _provider(req.seed), req.start_date, req.end_date, req.resolution, em,
+            keep_ticks=False,
+        )
+    except StopRuleError as exc:
+        raise HTTPException(422, str(exc))
     with _lock:
         run_id = f"run{next(_run_counter)}"
         for t in result.trades:
@@ -154,7 +157,8 @@ def get_ticks(trade_id: str, resolution: Resolution = Query("1s")) -> TicksRespo
     ticks = trade_ticks(trade, _provider(run.seed), resolution, em)
     basis = abs(trade.entry_price)
     tp = trade.entry_price + rules.take_profit_pct * basis if rules.take_profit_pct else None
-    sl = trade.entry_price - rules.stop_loss_multiple * basis if rules.stop_loss_multiple else None
+    sl_pnl = stop_loss_pnl(rules, trade.entry_price)
+    sl = None if sl_pnl is None else trade.entry_price + sl_pnl
     return TicksResponse(
         trade_id=trade_id,
         resolution=resolution,

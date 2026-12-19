@@ -99,12 +99,20 @@ export default function Controls({ blueprint: bp, params, running, onBlueprint, 
             enabled={ex.take_profit_pct != null}
           />
           <Slider
-            label="Stop loss (multiple of credit/debit)" tone="text-loss"
-            display={ex.stop_loss_multiple == null ? "off" : `${ex.stop_loss_multiple.toFixed(1)}x`}
-            min={0.1} max={4} step={0.1} value={ex.stop_loss_multiple ?? 2}
-            onChange={(v) => setEx({ stop_loss_multiple: Math.round(v * 10) / 10 })}
-            onToggle={() => setEx({ stop_loss_multiple: ex.stop_loss_multiple == null ? 2 : null })}
-            enabled={ex.stop_loss_multiple != null}
+            label="Credit stop (close at N× the credit)" tone="text-loss"
+            display={ex.credit_stop_loss_multiple == null ? "off" : `${ex.credit_stop_loss_multiple.toFixed(1)}x`}
+            min={1.1} max={4} step={0.1} value={ex.credit_stop_loss_multiple ?? 2}
+            onChange={(v) => setEx({ credit_stop_loss_multiple: Math.round(v * 10) / 10 })}
+            onToggle={() => setEx({ credit_stop_loss_multiple: ex.credit_stop_loss_multiple == null ? 2 : null })}
+            enabled={ex.credit_stop_loss_multiple != null}
+          />
+          <Slider
+            label="Debit stop (% of debit lost)" tone="text-loss"
+            display={ex.debit_stop_loss_pct == null ? "off" : `${Math.round(ex.debit_stop_loss_pct * 100)}%`}
+            min={5} max={100} step={5} value={Math.round((ex.debit_stop_loss_pct ?? 0.5) * 100)}
+            onChange={(v) => setEx({ debit_stop_loss_pct: v / 100 })}
+            onToggle={() => setEx({ debit_stop_loss_pct: ex.debit_stop_loss_pct == null ? 0.5 : null })}
+            enabled={ex.debit_stop_loss_pct != null}
           />
           <div className="grid grid-cols-2 gap-2">
             <Field label="Time stop">

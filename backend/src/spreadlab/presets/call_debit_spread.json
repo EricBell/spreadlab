@@ -7,6 +7,6 @@
     { "id": "long_call",  "action": "BUY",  "type": "CALL", "qty": 1, "selector": { "by": "atm" }, "dte": 0 },
     { "id": "short_call", "action": "SELL", "type": "CALL", "qty": 1, "selector": { "by": "offset_from_leg", "ref": "long_call", "strikes": 2 } }
   ],
-  "exit_rules": { "take_profit_pct": 0.50, "stop_loss_multiple": 0.5, "time_stop": "15:45:00" },
+  "exit_rules": { "take_profit_pct": 0.50, "debit_stop_loss_pct": 0.5, "time_stop": "15:45:00" },
   "execution_model": { "pricing_mode": "modeled", "slippage_pct_of_spread": 0.25, "stale_quote_filter": { "ignore_zero_bid": true, "min_persistence_seconds": 3 } }
 }

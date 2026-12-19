@@ -50,6 +50,7 @@ class Trade(BaseModel):
     pnl: float  # $ in the run's pricing mode
     pnl_mid: float  # $ had both fills been at mid
     slippage_drag: float  # pnl_mid - pnl; $ lost to execution
+    stop_loss_unreachable: bool = False  # stop is at or beyond the position's max loss
     ticks: list[TickRecord] = []
 
 
@@ -77,3 +78,4 @@ class BacktestResult(BaseModel):
     summary: BacktestSummary
     equity_curve: list[EquityPoint]
     trades: list[Trade]
+    warnings: list[str] = []

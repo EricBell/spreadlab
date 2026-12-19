@@ -86,7 +86,11 @@ class EntryRules(_Model):
 
 class ExitRules(_Model):
     take_profit_pct: float | None = Field(default=None, gt=0)
-    stop_loss_multiple: float | None = Field(default=None, gt=0)
+    # Credit spreads only: close when the spread costs N x the credit to buy back
+    # (a loss of (N-1) x the credit), so N must exceed 1.
+    credit_stop_loss_multiple: float | None = Field(default=None, gt=1)
+    # Debit spreads only: close after losing this fraction of the debit paid.
+    debit_stop_loss_pct: float | None = Field(default=None, gt=0, le=1)
     time_stop: str | None = None
 
 

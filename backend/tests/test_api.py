@@ -154,9 +154,16 @@ def test_tp_sl_price_lines():
     t = first_trade("5m")
     body = client.get(f"/api/trades/{t['id']}/ticks", params={"resolution": "5m"}).json()
     credit = -body["entry_price"]
-    # Preset: TP 50%, SL 2.0x of a credit trade.
+    # Preset: TP 50%, SL closes at 2.0x the credit (a loss of 1x the credit).
     assert body["take_profit_price"] == pytest.approx(body["entry_price"] + 0.5 * credit, abs=1e-3)
-    assert body["stop_loss_price"] == pytest.approx(body["entry_price"] - 2.0 * credit, abs=1e-3)
+    assert body["stop_loss_price"] == pytest.approx(-2.0 * credit, abs=1e-3)
+
+
+def test_wrong_stop_field_for_spread_type_is_422():
+    ic = copy.deepcopy(IC)
+    ic["exit_rules"] = {"debit_stop_loss_pct": 0.5, "time_stop": "15:45:00"}
+    r = client.post("/api/backtest", json={"blueprint": ic, **RANGE, "resolution": "5m"})
+    assert r.status_code == 422 and "credit spread" in r.json()["detail"]
 
 
 def test_ticks_unknown_trade_and_bad_resolution():
